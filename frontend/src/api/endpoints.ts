@@ -1,0 +1,459 @@
+import { apiClient } from './client';
+import {
+  AccountStatus,
+  AnnouncementItem,
+  ApiResponse,
+  AudienceType,
+  CircleSystem,
+  ComplaintItem,
+  ComplaintStatus,
+  GenderType,
+  NotificationItem,
+  ReportItem,
+  ReportType,
+  RequestStatus,
+  RequestType,
+  ScheduleItem,
+  SessionMode,
+  SessionStatus,
+  StudentRecord,
+  TeacherRequestItem,
+  UserDetails,
+  UserRole,
+  UserSummary
+} from './types';
+
+export const authApi = {
+  register: async (payload: {
+    full_name: string;
+    email: string;
+    phone: string;
+    password: string;
+    role: 'Student' | 'Teacher' | 'Supervisor';
+    gender: GenderType;
+    age?: number;
+    guardian_phone?: string;
+    circle_system_id?: number;
+  }) => {
+    const res = await apiClient.post<ApiResponse<{ user: UserSummary }>>('/auth/register', payload);
+    return res.data;
+  },
+
+  verifyOtp: async (payload: { email: string; otp_code: string }) => {
+    const res = await apiClient.post<ApiResponse<{ user: UserSummary }>>('/auth/verify-otp', payload);
+    return res.data;
+  },
+
+  resendOtp: async (payload: { email: string }) => {
+    const res = await apiClient.post<ApiResponse<unknown>>('/auth/resend-otp', payload);
+    return res.data;
+  },
+
+  login: async (payload: { identifier: string; password: string }) => {
+    const res = await apiClient.post<ApiResponse<{ token: string; user: UserSummary }>>(
+      '/auth/login',
+      payload
+    );
+    return res.data;
+  },
+
+  me: async () => {
+    const res = await apiClient.get<ApiResponse<{ user: UserSummary }>>('/auth/me');
+    return res.data;
+  }
+};
+
+export const usersApi = {
+  list: async (params?: {
+    role?: UserRole;
+    status?: AccountStatus;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) => {
+    const res = await apiClient.get<
+      ApiResponse<{
+        users: UserSummary[];
+        pagination: { page: number; limit: number; total: number; totalPages: number };
+      }>
+    >('/users', { params });
+    return res.data;
+  },
+
+  listPending: async () => {
+    const res = await apiClient.get<
+      ApiResponse<{
+        users: UserSummary[];
+        pagination: { page: number; limit: number; total: number; totalPages: number };
+      }>
+    >('/users/pending', { params: { limit: 100 } });
+    return res.data;
+  },
+
+  getById: async (userId: string) => {
+    const res = await apiClient.get<ApiResponse<{ user: UserDetails }>>(`/users/${userId}`);
+    return res.data;
+  },
+
+  create: async (payload: {
+    full_name: string;
+    email: string;
+    phone: string;
+    password: string;
+    role: UserRole;
+    gender: GenderType;
+    age?: number;
+    guardian_phone?: string;
+    circle_system_id?: number;
+    teacher_id?: string | null;
+    current_level?: string;
+  }) => {
+    const res = await apiClient.post<ApiResponse<{ user: UserSummary }>>('/users', payload);
+    return res.data;
+  },
+
+  approve: async (
+    userId: string,
+    payload: { circle_system_id?: number; teacher_id?: string | null; supervisor_id?: string }
+  ) => {
+    const res = await apiClient.patch<ApiResponse<{ user: UserDetails }>>(
+      `/users/${userId}/approve`,
+      payload
+    );
+    return res.data;
+  },
+
+  reject: async (userId: string, reason?: string) => {
+    const res = await apiClient.patch<ApiResponse<{ user: UserSummary }>>(
+      `/users/${userId}/reject`,
+      { reason }
+    );
+    return res.data;
+  },
+
+  update: async (
+    userId: string,
+    payload: Partial<{
+      full_name: string;
+      email: string;
+      phone: string;
+      password: string;
+      role: UserRole;
+      gender: GenderType;
+      age: number | null;
+      status: AccountStatus;
+      guardian_phone: string;
+      circle_system_id: number | null;
+      teacher_id: string | null;
+      current_level: string;
+    }>
+  ) => {
+    const res = await apiClient.patch<ApiResponse<{ user: UserDetails }>>(
+      `/users/${userId}`,
+      payload
+    );
+    return res.data;
+  },
+
+  remove: async (userId: string) => {
+    const res = await apiClient.delete<ApiResponse<unknown>>(`/users/${userId}`);
+    return res.data;
+  },
+
+  deactivate: async (userId: string, reason?: string) => {
+    const res = await apiClient.patch<ApiResponse<{ user: UserSummary }>>(
+      `/users/${userId}/deactivate`,
+      { reason }
+    );
+    return res.data;
+  },
+
+  assignTeacherToSupervisor: async (supervisorId: string, teacherId: string) => {
+    const res = await apiClient.post<ApiResponse<unknown>>(
+      `/users/${supervisorId}/teachers`,
+      { teacher_id: teacherId }
+    );
+    return res.data;
+  },
+
+  unassignTeacherFromSupervisor: async (supervisorId: string, teacherId: string) => {
+    const res = await apiClient.delete<ApiResponse<unknown>>(
+      `/users/${supervisorId}/teachers/${teacherId}`
+    );
+    return res.data;
+  }
+};
+
+export const schedulesApi = {
+  listCircleSystems: async (includeInactive = false) => {
+    const res = await apiClient.get<ApiResponse<{ circle_systems: CircleSystem[] }>>(
+      '/schedules/circle-systems',
+      { params: includeInactive ? { includeInactive: 'true' } : undefined }
+    );
+    return res.data;
+  },
+
+  createCircleSystem: async (payload: {
+    name: string;
+    session_mode: SessionMode;
+    sessions_per_month: number;
+    description?: string;
+  }) => {
+    const res = await apiClient.post<ApiResponse<{ circle_system: CircleSystem }>>(
+      '/schedules/circle-systems',
+      payload
+    );
+    return res.data;
+  },
+
+  updateCircleSystem: async (
+    id: number,
+    payload: Partial<{
+      name: string;
+      session_mode: SessionMode;
+      sessions_per_month: number;
+      description: string | null;
+      is_active: boolean;
+    }>
+  ) => {
+    const res = await apiClient.put<ApiResponse<{ circle_system: CircleSystem }>>(
+      `/schedules/circle-systems/${id}`,
+      payload
+    );
+    return res.data;
+  },
+
+  listSchedules: async (params?: {
+    student_id?: string;
+    teacher_id?: string;
+    month?: number;
+    year?: number;
+    status?: SessionStatus;
+  }) => {
+    const res = await apiClient.get<ApiResponse<{ schedules: ScheduleItem[] }>>('/schedules', {
+      params
+    });
+    return res.data;
+  },
+
+  createSchedule: async (payload: {
+    mode?: 'single' | 'batch';
+    student_id?: string;
+    student_ids?: string[];
+    teacher_id?: string;
+    session_date?: string;
+    start_date?: string;
+    start_time: string;
+    total_sessions?: number;
+    weekdays?: number[];
+    interval_days?: number;
+    notes?: string;
+  }) => {
+    const res = await apiClient.post<
+      ApiResponse<{ schedule: ScheduleItem; schedules: ScheduleItem[]; created_count: number }>
+    >('/schedules', payload);
+    return res.data;
+  },
+
+  updateScheduleStatus: async (
+    scheduleId: number,
+    payload: { status?: SessionStatus; session_date?: string; start_time?: string; notes?: string | null }
+  ) => {
+    const res = await apiClient.patch<ApiResponse<{ schedule: ScheduleItem }>>(
+      `/schedules/${scheduleId}/status`,
+      payload
+    );
+    return res.data;
+  },
+
+  deleteSchedule: async (scheduleId: number) => {
+    const res = await apiClient.delete<ApiResponse<unknown>>(`/schedules/${scheduleId}`);
+    return res.data;
+  }
+};
+
+export const studentsApi = {
+  list: async (params?: {
+    groupBy?: 'circle_system';
+    teacher_id?: string;
+    circle_system_id?: number;
+    search?: string;
+  }) => {
+    const res = await apiClient.get<ApiResponse<{ students: StudentRecord[] }>>('/students', {
+      params
+    });
+    return res.data;
+  },
+
+  updateFull: async (
+    studentId: string,
+    payload: Partial<{
+      full_name: string;
+      email: string;
+      phone: string;
+      password: string;
+      gender: GenderType;
+      age: number | null;
+      status: AccountStatus;
+      guardian_phone: string;
+      circle_system_id: number | null;
+      teacher_id: string | null;
+      current_level: string;
+    }>
+  ) => {
+    const res = await apiClient.put<ApiResponse<{ student: StudentRecord }>>(
+      `/students/${studentId}`,
+      payload
+    );
+    return res.data;
+  }
+};
+
+export const reportsApi = {
+  list: async (params?: { type?: ReportType; target_user_id?: string }) => {
+    const res = await apiClient.get<ApiResponse<{ reports: ReportItem[] }>>('/reports', {
+      params
+    });
+    return res.data;
+  },
+
+  create: async (payload: {
+    type?: ReportType;
+    target_user_id: string;
+    attendance_count?: number;
+    absence_count?: number;
+    memorized_amount?: string;
+    recited_amount?: string;
+    notes?: string;
+  }) => {
+    const res = await apiClient.post<ApiResponse<{ report: ReportItem }>>('/reports', payload);
+    return res.data;
+  }
+};
+
+export const requestsApi = {
+  list: async (params?: { status?: RequestStatus; request_type?: RequestType }) => {
+    const res = await apiClient.get<ApiResponse<{ requests: TeacherRequestItem[] }>>('/requests', {
+      params
+    });
+    return res.data;
+  },
+
+  review: async (requestId: number, status: 'Approved' | 'Rejected') => {
+    const res = await apiClient.patch<ApiResponse<{ request: TeacherRequestItem }>>(
+      `/requests/${requestId}`,
+      { status }
+    );
+    return res.data;
+  }
+};
+
+export const complaintsApi = {
+  list: async (params?: {
+    target_role?: 'Student' | 'Teacher' | 'Supervisor';
+    status?: ComplaintStatus;
+  }) => {
+    const res = await apiClient.get<ApiResponse<{ complaints: ComplaintItem[] }>>('/complaints', {
+      params
+    });
+    return res.data;
+  },
+
+  create: async (payload: { target_user_id: string; message: string }) => {
+    const res = await apiClient.post<ApiResponse<{ complaint: ComplaintItem }>>(
+      '/complaints',
+      payload
+    );
+    return res.data;
+  },
+
+  forward: async (id: number, edited_message?: string) => {
+    const res = await apiClient.patch<ApiResponse<{ complaint: ComplaintItem }>>(
+      `/complaints/${id}/forward`,
+      edited_message ? { edited_message } : {}
+    );
+    return res.data;
+  },
+
+  reply: async (id: number, payload: { admin_reply: string; status?: 'Replied' | 'Closed' }) => {
+    const res = await apiClient.patch<ApiResponse<{ complaint: ComplaintItem }>>(
+      `/complaints/${id}/reply`,
+      payload
+    );
+    return res.data;
+  },
+
+  remove: async (id: number) => {
+    const res = await apiClient.delete<ApiResponse<unknown>>(`/complaints/${id}`);
+    return res.data;
+  }
+};
+
+export const announcementsApi = {
+  list: async (target_audience?: AudienceType) => {
+    const res = await apiClient.get<ApiResponse<{ announcements: AnnouncementItem[] }>>(
+      '/announcements',
+      { params: target_audience ? { target_audience } : undefined }
+    );
+    return res.data;
+  },
+
+  create: async (payload: {
+    title: string;
+    content: string;
+    target_audience: AudienceType;
+    attachment?: File | null;
+  }) => {
+    const formData = new FormData();
+    formData.append('title', payload.title);
+    formData.append('content', payload.content);
+    formData.append('target_audience', payload.target_audience);
+    if (payload.attachment) {
+      formData.append('attachment', payload.attachment);
+    }
+
+    const res = await apiClient.post<
+      ApiResponse<{ announcement: AnnouncementItem; notified_users_count: number }>
+    >('/announcements', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data'
+      }
+    });
+    return res.data;
+  },
+
+  remove: async (id: number) => {
+    const res = await apiClient.delete<ApiResponse<unknown>>(`/announcements/${id}`);
+    return res.data;
+  }
+};
+
+export const notificationsApi = {
+  list: async (unreadOnly = false) => {
+    const res = await apiClient.get<
+      ApiResponse<{ notifications: NotificationItem[]; unread_count: number }>
+    >('/notifications', { params: { unreadOnly: String(unreadOnly), limit: 40 } });
+    return res.data;
+  },
+
+  unreadCount: async () => {
+    const res = await apiClient.get<ApiResponse<{ unread_count: number }>>(
+      '/notifications/unread-count'
+    );
+    return res.data;
+  },
+
+  markAsRead: async (id: string) => {
+    const res = await apiClient.patch<ApiResponse<{ notification: NotificationItem }>>(
+      `/notifications/${id}/read`
+    );
+    return res.data;
+  },
+
+  markAllAsRead: async () => {
+    const res = await apiClient.patch<ApiResponse<{ updated_count: number }>>(
+      '/notifications/read-all'
+    );
+    return res.data;
+  }
+};

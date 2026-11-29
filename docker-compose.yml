@@ -1,0 +1,48 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    container_name: darb_academy_dev
+    ports:
+      - "5000:5000"
+      - "5173:5173"
+    volumes:
+      - .:/workspace:cached
+    command: sleep infinity
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - NODE_ENV=development
+      - DATABASE_URL=postgresql://darb_admin:darb_secret_2026@db:5432/darb_academy
+    networks:
+      - darb_net
+
+  db:
+    image: postgres:16-alpine
+    container_name: darb_academy_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: darb_admin
+      POSTGRES_PASSWORD: darb_secret_2026
+      POSTGRES_DB: darb_academy
+    ports:
+      - "5432:5432"
+    volumes:
+      - darb_pgdata:/var/lib/postgresql/data
+      - ./backend/database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U darb_admin -d darb_academy"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - darb_net
+
+volumes:
+  darb_pgdata:
+
+networks:
+  darb_net:
+    driver: bridge

@@ -1,0 +1,37 @@
+{
+  "name": "Darb Academy (Isolated Node 22 + PostgreSQL 16)",
+  "dockerComposeFile": "../docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "node",
+  "forwardPorts": [5173, 5000, 5432],
+  "portsAttributes": {
+    "5173": {
+      "label": "Frontend (React + Vite)",
+      "onAutoForward": "notify"
+    },
+    "5000": {
+      "label": "Backend API (Express + TS)",
+      "onAutoForward": "notify"
+    },
+    "5432": {
+      "label": "PostgreSQL 16 Database",
+      "onAutoForward": "silent"
+    }
+  },
+  "postCreateCommand": "bash scripts/setup-env.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "bradlc.vscode-tailwindcss",
+        "cweijan.vscode-postgresql-client2"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "editor.formatOnSave": true
+      }
+    }
+  }
+}

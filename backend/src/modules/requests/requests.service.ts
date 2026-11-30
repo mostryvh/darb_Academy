@@ -218,7 +218,7 @@ export async function createRequest(
 
   let requestedCircleName: string | null = null;
   if (input.request_type === 'Change_Circle') {
-    if (student.teacher_id !== teacherId) {
+    if (actor.role !== 'SuperAdmin' && student.teacher_id !== teacherId) {
       throw new AppError(403, 'لا يمكنك طلب تغيير نظام حلقة لطالب غير مسند إليك.');
     }
     const targetCircleRes = await query<{

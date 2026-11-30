@@ -63,8 +63,16 @@ export const remindPaymentSchema = z.object({
   message: z.string().trim().max(1000).optional()
 });
 
+export const remindAllPaymentsSchema = z.object({
+  billing_month: z.coerce.number().int().min(1).max(12),
+  billing_year: z.coerce.number().int().min(2020).max(2100),
+  teacher_id: z.string().uuid('معرف المعلمة غير صالح.').optional(),
+  message: z.string().trim().max(1000).optional()
+});
+
 export type ListPaymentsQuery = z.infer<typeof listPaymentsQuerySchema>;
 export type SubmitPaymentInput = z.infer<typeof submitPaymentSchema>;
 export type UpdateRejectedPaymentInput = z.infer<typeof updateRejectedPaymentSchema>;
 export type ReviewPaymentInput = z.infer<typeof reviewPaymentSchema>;
 export type RemindPaymentInput = z.infer<typeof remindPaymentSchema>;
+export type RemindAllPaymentsInput = z.infer<typeof remindAllPaymentsSchema>;

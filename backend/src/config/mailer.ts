@@ -53,7 +53,7 @@ export async function sendEmail(payload: EmailPayload): Promise<{ delivered: boo
 
 export async function sendOtpEmail(email: string, fullName: string, otpCode: string): Promise<void> {
   const subject = 'رمز التحقق - أكاديمية درب القرآن';
-  const text = `السلام عليكم ${fullName}، رمز التحقق الخاص بك هو: ${otpCode} (صالح لمدة 10 دقائق).`;
+  const text = `السلام عليكم ${fullName}، رمز التحقق الخاص بك هو: ${otpCode} (صالح لمدة 15 دقيقة).`;
   const html = `
     <div dir="rtl" style="font-family: Tahoma, Arial, sans-serif; background:#F6F4EC; padding:24px; color:#16241B;">
       <div style="max-width:520px; margin:0 auto; background:#FFFFFF; border:1px solid #DFDACA; border-radius:14px; padding:24px;">
@@ -63,7 +63,7 @@ export async function sendOtpEmail(email: string, fullName: string, otpCode: str
         <div style="background:#EDEADE; color:#0D3B22; font-size:28px; font-weight:700; letter-spacing:6px; text-align:center; padding:14px; border-radius:10px; margin:16px 0;">
           ${otpCode}
         </div>
-        <p style="color:#5C6960; font-size:13px;">الرمز صالح لمدة 10 دقائق فقط. لا تشاركه مع أي شخص.</p>
+        <p style="color:#5C6960; font-size:13px;">الرمز صالح لمدة 15 دقيقة فقط. لا تشاركه مع أي شخص.</p>
       </div>
     </div>
   `;

@@ -31,15 +31,18 @@ export function AttachmentPreviewLink({
     <button
       type="button"
       onClick={() => onPreview(attachment)}
-      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border hover:border-brand-gold text-xs font-bold text-brand-emerald dark:text-brand-gold transition-colors"
+      title={displayName}
+      className="inline-flex items-center gap-2 max-w-full min-w-0 overflow-hidden px-3 py-1.5 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border hover:border-brand-gold text-xs font-bold text-brand-emerald dark:text-brand-gold transition-colors"
     >
       <Paperclip className="w-3.5 h-3.5 shrink-0" />
-      <span className="text-light-secondary dark:text-dark-secondary font-semibold">
-        {labelPrefix}
-      </span>
-      <span className="truncate max-w-[200px] sm:max-w-[280px] underline">{displayName}</span>
+      {labelPrefix && (
+        <span className="text-light-secondary dark:text-dark-secondary font-semibold shrink-0">
+          {labelPrefix}
+        </span>
+      )}
+      <span className="min-w-0 flex-1 truncate underline">{displayName}</span>
       {sizeText && (
-        <span className="text-[11px] font-normal text-light-secondary dark:text-dark-secondary">
+        <span className="text-[11px] font-normal text-light-secondary dark:text-dark-secondary shrink-0">
           ({sizeText})
         </span>
       )}

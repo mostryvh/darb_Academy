@@ -14,7 +14,7 @@ import {
 } from './auth.validation';
 
 const BCRYPT_ROUNDS = 12;
-const OTP_EXPIRY_MINUTES = 10;
+const OTP_EXPIRY_MINUTES = 15;
 const MAX_OTP_ATTEMPTS = 5;
 
 export interface SafeUser {
@@ -173,7 +173,7 @@ export async function verifyOtp(input: VerifyOtpInput): Promise<{ user: SafeUser
   }
 
   if (!user.otp_code || !user.otp_expires_at || user.otp_expires_at.getTime() <= Date.now()) {
-    throw new AppError(400, 'انتهت صلاحية رمز التحقق. يرجى طلب رمز جديد.');
+    throw new AppError(400, 'انتهت صلاحية رمز التحقق (15 دقيقة). يرجى طلب رمز جديد.');
   }
 
   if (!safeCompareOtp(input.otp_code, user.otp_code)) {

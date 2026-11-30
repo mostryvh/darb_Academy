@@ -1,13 +1,13 @@
 import { Router } from 'express';
-import { authenticateJWT } from '../../middlewares/authenticateJWT';
+import { authenticateJWT, optionalAuthenticateJWT } from '../../middlewares/authenticateJWT';
 import { authorizeRoles } from '../../middlewares/authorizeRoles';
 import { requireApproved } from '../../middlewares/requireApproved';
 import * as schedulesController from './schedules.controller';
 
 const router = Router();
 
-// Circle systems: public GET for registration form; SuperAdmin manages create/update
-router.get('/circle-systems', schedulesController.listCircleSystems);
+// Circle systems: public GET for registration form (optional auth for SuperAdmin includeInactive); SuperAdmin manages create/update
+router.get('/circle-systems', optionalAuthenticateJWT, schedulesController.listCircleSystems);
 router.post(
   '/circle-systems',
   authenticateJWT,

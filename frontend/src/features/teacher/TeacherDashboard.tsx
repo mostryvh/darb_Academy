@@ -5,7 +5,6 @@ import {
   Calendar,
   CalendarPlus,
   Check,
-  CreditCard,
   Edit3,
   Eye,
   FilePlus2,
@@ -22,7 +21,6 @@ import { extractApiErrorMessage } from '../../api/client';
 import {
   announcementsApi,
   complaintsApi,
-  paymentsApi,
   reportsApi,
   requestsApi,
   schedulesApi,
@@ -62,14 +60,12 @@ import {
 import { groupSchedulesByStudent } from '../../components/scheduleUtils';
 import { DashboardLayout, SidebarNavItem } from '../../layouts/DashboardLayout';
 import { useAuth } from '../auth/AuthContext';
-import { PaymentsTab } from '../payments/PaymentsTab';
 
 type TeacherTab =
   | 'students'
   | 'schedules'
   | 'reports'
   | 'requests'
-  | 'payments'
   | 'complaints'
   | 'announcements';
 
@@ -78,7 +74,6 @@ const VALID_TEACHER_TABS = new Set<TeacherTab>([
   'schedules',
   'reports',
   'requests',
-  'payments',
   'complaints',
   'announcements'
 ]);
@@ -129,7 +124,6 @@ export function TeacherDashboard() {
   const [complaints, setComplaints] = useState<ComplaintItem[]>([]);
   const [complaintTargets, setComplaintTargets] = useState<ComplaintTargetOption[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
-  const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
 
   // Smart Circle System Filters (mode & monthly session count)
   const [circleModeFilter, setCircleModeFilter] = useState<SessionMode | ''>('');
@@ -179,7 +173,7 @@ export function TeacherDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const [stuRes, csRes, dirRes, schRes, repRes, reqRes, compRes, targetsRes, annRes, payRes] =
+      const [stuRes, csRes, dirRes, schRes, repRes, reqRes, compRes, targetsRes, annRes] =
         await Promise.all([
           studentsApi.list({ groupBy: 'circle_system' }),
           schedulesApi.listCircleSystems(false),
@@ -189,8 +183,7 @@ export function TeacherDashboard() {
           requestsApi.list(),
           complaintsApi.list(),
           complaintsApi.listTargets(),
-          announcementsApi.list(),
-          paymentsApi.list()
+          announcementsApi.list()
         ]);
 
       setStudents(stuRes.data.students);
@@ -203,7 +196,6 @@ export function TeacherDashboard() {
       setComplaints(compRes.data.complaints);
       setComplaintTargets(targetsRes.data.targets);
       setAnnouncements(annRes.data.announcements);
-      setPendingPaymentsCount(payRes.data.counts.pending_count);
     } catch (err) {
       setError(extractApiErrorMessage(err));
     } finally {
@@ -460,12 +452,6 @@ export function TeacherDashboard() {
       id: 'requests',
       label: 'الطلبات وتغيير الحلقة',
       icon: <UserPlus className="w-4 h-4" />
-    },
-    {
-      id: 'payments',
-      label: 'المدفوعات',
-      icon: <CreditCard className="w-4 h-4" />,
-      badgeCount: pendingPaymentsCount
     },
     {
       id: 'complaints',
@@ -1128,10 +1114,7 @@ export function TeacherDashboard() {
           </div>
         )}
 
-        {/* 5. Monthly Subscription Payments */}
-        {activeTab === 'payments' && <PaymentsTab onChanged={() => void loadAll()} />}
-
-        {/* 6. Approved Complaints */}
+        {/* 5. Approved Complaints */}
         {activeTab === 'complaints' && (
           <div className="space-y-4">
             <div className="p-3.5 rounded-[12px] bg-status-pending-bg dark:bg-status-pending-bg-dark text-status-pending-text dark:text-status-pending-text-dark text-xs font-bold">

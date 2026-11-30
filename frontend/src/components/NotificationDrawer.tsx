@@ -23,7 +23,7 @@ function resolveTargetTabForNotification(type: string, role: UserRole): string |
   if (type === 'Announcement') return 'announcements';
   if (type.startsWith('Complaint')) return 'complaints';
   if (type.startsWith('Payment')) {
-    return role === 'Supervisor' ? null : 'payments';
+    return role === 'Teacher' ? null : 'payments';
   }
   if (type.startsWith('Schedule')) return 'schedules';
   if (type === 'Report') return 'reports';

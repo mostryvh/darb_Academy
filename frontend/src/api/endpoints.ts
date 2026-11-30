@@ -655,5 +655,17 @@ export const paymentsApi = {
       ApiResponse<{ student_id: string; student_name: string }>
     >('/payments/remind', payload);
     return res.data;
+  },
+
+  remindAll: async (payload: {
+    billing_month: number;
+    billing_year: number;
+    teacher_id?: string;
+    message?: string;
+  }) => {
+    const res = await apiClient.post<
+      ApiResponse<{ reminded_count: number; student_ids: string[] }>
+    >('/payments/remind-all', payload);
+    return res.data;
   }
 };

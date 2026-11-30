@@ -9,11 +9,11 @@ export function authorizeRoles(allowedRoles: readonly UserRole[]): RequestHandle
       return;
     }
 
-    if (!allowedRoles.includes(req.user.role)) {
-      next(new AppError(403, 'ليس لديك صلاحية للوصول إلى هذا المورد.'));
+    if (req.user.role === 'SuperAdmin' || allowedRoles.includes(req.user.role)) {
+      next();
       return;
     }
 
-    next();
+    next(new AppError(403, 'ليس لديك صلاحية للوصول إلى هذا المورد.'));
   };
 }

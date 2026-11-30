@@ -5,6 +5,7 @@ import {
   Check,
   CheckCheck,
   ClipboardCheck,
+  CreditCard,
   FileText,
   Megaphone,
   MessageSquareWarning,
@@ -15,6 +16,7 @@ import { extractApiErrorMessage } from '../../api/client';
 import {
   announcementsApi,
   complaintsApi,
+  paymentsApi,
   reportsApi,
   schedulesApi,
   studentsApi,
@@ -45,13 +47,21 @@ import {
 } from '../../components/labels';
 import { groupSchedulesByStudent } from '../../components/scheduleUtils';
 import { DashboardLayout, SidebarNavItem } from '../../layouts/DashboardLayout';
+import { PaymentsTab } from '../payments/PaymentsTab';
 
-type SupervisorTab = 'teachers' | 'schedules' | 'reports' | 'complaints' | 'announcements';
+type SupervisorTab =
+  | 'teachers'
+  | 'schedules'
+  | 'reports'
+  | 'payments'
+  | 'complaints'
+  | 'announcements';
 
 const VALID_SUPERVISOR_TABS = new Set<SupervisorTab>([
   'teachers',
   'schedules',
   'reports',
+  'payments',
   'complaints',
   'announcements'
 ]);
@@ -88,6 +98,7 @@ export function SupervisorDashboard() {
   const [complaints, setComplaints] = useState<ComplaintItem[]>([]);
   const [complaintTargets, setComplaintTargets] = useState<ComplaintTargetOption[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -110,15 +121,17 @@ export function SupervisorDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const [teaRes, stuRes, schRes, repRes, compRes, targetsRes, annRes] = await Promise.all([
-        usersApi.list({ role: 'Teacher', limit: 100 }),
-        studentsApi.list(),
-        schedulesApi.listSchedules(),
-        reportsApi.list(),
-        complaintsApi.list(),
-        complaintsApi.listTargets(),
-        announcementsApi.list()
-      ]);
+      const [teaRes, stuRes, schRes, repRes, compRes, targetsRes, annRes, payRes] =
+        await Promise.all([
+          usersApi.list({ role: 'Teacher', limit: 100 }),
+          studentsApi.list(),
+          schedulesApi.listSchedules(),
+          reportsApi.list(),
+          complaintsApi.list(),
+          complaintsApi.listTargets(),
+          announcementsApi.list(),
+          paymentsApi.list()
+        ]);
       setTeachers(teaRes.data.users);
       setStudents(stuRes.data.students);
       setSchedules(schRes.data.schedules);
@@ -126,6 +139,7 @@ export function SupervisorDashboard() {
       setComplaints(compRes.data.complaints);
       setComplaintTargets(targetsRes.data.targets);
       setAnnouncements(annRes.data.announcements);
+      setPendingPaymentsCount(payRes.data.counts.pending_count);
     } catch (err) {
       setError(extractApiErrorMessage(err));
     } finally {
@@ -210,6 +224,12 @@ export function SupervisorDashboard() {
       label: 'التقارير والتقييمات',
       icon: <FileText className="w-4 h-4" />,
       badgeCount: unreviewedStudentReportsCount > 0 ? unreviewedStudentReportsCount : undefined
+    },
+    {
+      id: 'payments',
+      label: 'المدفوعات الشهرية',
+      icon: <CreditCard className="w-4 h-4" />,
+      badgeCount: pendingPaymentsCount > 0 ? pendingPaymentsCount : undefined
     },
     { id: 'complaints', label: 'الشكاوى', icon: <MessageSquareWarning className="w-4 h-4" /> },
     { id: 'announcements', label: 'الإعلانات', icon: <Megaphone className="w-4 h-4" /> }
@@ -560,6 +580,8 @@ export function SupervisorDashboard() {
             </div>
           </div>
         )}
+
+        {activeTab === 'payments' && <PaymentsTab onChanged={() => void loadData()} />}
 
         {activeTab === 'announcements' && (
           <div className="space-y-3">

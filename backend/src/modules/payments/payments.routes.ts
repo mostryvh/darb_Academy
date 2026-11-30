@@ -1,7 +1,7 @@
+import { Router } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { Router } from 'express';
 import multer from 'multer';
 import { authenticateJWT } from '../../middlewares/authenticateJWT';
 import { authorizeRoles } from '../../middlewares/authorizeRoles';
@@ -56,7 +56,7 @@ router.use(authenticateJWT, requireApproved);
 
 router.get(
   '/',
-  authorizeRoles(['SuperAdmin', 'Teacher', 'Student']),
+  authorizeRoles(['SuperAdmin', 'Supervisor', 'Student']),
   paymentsController.listPayments
 );
 
@@ -76,14 +76,20 @@ router.put(
 
 router.patch(
   '/:id/review',
-  authorizeRoles(['SuperAdmin', 'Teacher']),
+  authorizeRoles(['SuperAdmin', 'Supervisor']),
   paymentsController.reviewPayment
 );
 
 router.post(
   '/remind',
-  authorizeRoles(['SuperAdmin', 'Teacher']),
+  authorizeRoles(['SuperAdmin', 'Supervisor']),
   paymentsController.remindPayment
+);
+
+router.post(
+  '/remind-all',
+  authorizeRoles(['SuperAdmin', 'Supervisor']),
+  paymentsController.remindAllPayments
 );
 
 export default router;

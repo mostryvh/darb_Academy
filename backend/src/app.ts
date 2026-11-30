@@ -6,7 +6,6 @@ import cors from 'cors';
 import { allowedOrigins, isProduction } from './config/env';
 import { checkDatabaseConnection } from './config/db';
 import {
-  generalApiLimiter,
   jsonBodyParser,
   urlEncodedBodyParser
 } from './middlewares/rateLimiter';
@@ -55,8 +54,6 @@ app.use(
   },
   express.static(uploadsRoot)
 );
-
-app.use('/api/v1', generalApiLimiter);
 
 app.get('/api/v1/health', async (_req: Request, res: Response) => {
   const dbHealth = await checkDatabaseConnection();

@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { AppError } from '../../middlewares/errorHandler';
+import { getLoginRateLimitKey, loginFailedRateLimiter } from '../../middlewares/rateLimiter';
 import * as authService from './auth.service';
 import {
   fcmTokenSchema,
@@ -57,6 +58,7 @@ export async function login(req: Request, res: Response, next: NextFunction): Pr
   try {
     const validated = loginSchema.parse(req.body);
     const result = await authService.login(validated);
+    loginFailedRateLimiter.resetKey(getLoginRateLimitKey(req));
 
     res.status(200).json({
       success: true,

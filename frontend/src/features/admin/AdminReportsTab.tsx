@@ -343,7 +343,7 @@ function TeachersSubTab() {
     setLoading(true);
     try {
       const [teaRes, repRes] = await Promise.all([
-        usersApi.list({ role: 'Teacher', status: 'Approved', limit: 200 }),
+        usersApi.list({ role: 'Teacher', status: 'Approved', limit: 100 }),
         reportsApi.list({ type: 'Student_Progress' })
       ]);
       setTeachers(teaRes.data.users);
@@ -493,7 +493,7 @@ function SupervisorsSubTab() {
     setLoading(true);
     try {
       const [supRes, repRes] = await Promise.all([
-        usersApi.list({ role: 'Supervisor', status: 'Approved', limit: 200 }),
+        usersApi.list({ role: 'Supervisor', status: 'Approved', limit: 100 }),
         reportsApi.list()
       ]);
       setSupervisors(supRes.data.users);

@@ -11,6 +11,7 @@ import {
 } from '../notifications/notifications.service';
 import {
   ListPaymentsQuery,
+  RemindAllPaymentsInput,
   RemindPaymentInput,
   ReviewPaymentInput,
   SubmitPaymentInput,
@@ -136,6 +137,25 @@ function removePaymentFileIfLocal(receiptUrl: string | null | undefined): void {
   fs.promises.unlink(resolved).catch(() => undefined);
 }
 
+async function assertSupervisorOwnsTeacher(
+  supervisorId: string,
+  teacherId: string | null | undefined
+): Promise<void> {
+  if (!teacherId) {
+    throw new AppError(403, 'هذا الطالب غير مسند إلى معلمة تحت إشرافك.');
+  }
+  const check = await query<{ allowed: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM supervisor_teachers
+       WHERE supervisor_id = $1 AND teacher_id = $2
+     ) AS allowed`,
+    [supervisorId, teacherId]
+  );
+  if (!check.rows[0]?.allowed) {
+    throw new AppError(403, 'ليس لديك صلاحية للوصول إلى مدفوعات طلاب هذه المعلمة.');
+  }
+}
+
 export async function listPaymentsOverview(
   actor: AuthenticatedUser,
   filters: ListPaymentsQuery
@@ -172,19 +192,28 @@ export async function listPaymentsOverview(
     };
   }
 
-  // Teacher / SuperAdmin overview for (month, year)
+  // Supervisor / SuperAdmin overview for (month, year)
   const paymentConditions: string[] = ['p.billing_month = $1', 'p.billing_year = $2'];
   const paymentParams: unknown[] = [month, year];
 
   const studentConditions: string[] = [`u.role = 'Student'`, `u.status = 'Approved'`];
   const studentParams: unknown[] = [];
 
-  if (actor.role === 'Teacher') {
+  if (actor.role === 'Supervisor') {
+    if (filters.teacher_id) {
+      await assertSupervisorOwnsTeacher(actor.id, filters.teacher_id);
+    }
     paymentParams.push(actor.id);
-    paymentConditions.push(`sp.teacher_id = $${paymentParams.length}`);
+    paymentConditions.push(
+      `sp.teacher_id IN (SELECT teacher_id FROM supervisor_teachers WHERE supervisor_id = $${paymentParams.length})`
+    );
     studentParams.push(actor.id);
-    studentConditions.push(`sp.teacher_id = $${studentParams.length}`);
-  } else if (filters.teacher_id) {
+    studentConditions.push(
+      `sp.teacher_id IN (SELECT teacher_id FROM supervisor_teachers WHERE supervisor_id = $${studentParams.length})`
+    );
+  }
+
+  if (filters.teacher_id) {
     paymentParams.push(filters.teacher_id);
     paymentConditions.push(`sp.teacher_id = $${paymentParams.length}`);
     studentParams.push(filters.teacher_id);
@@ -208,24 +237,7 @@ export async function listPaymentsOverview(
                 p.updated_at DESC`,
       paymentParams
     ),
-    query<{
-      student_id: string;
-      full_name: string;
-      email: string;
-      phone: string;
-      guardian_phone: string;
-      circle_system_name: string | null;
-      sessions_per_month: number | null;
-      session_mode: 'Individual' | 'Group' | null;
-      teacher_id: string | null;
-      teacher_name: string | null;
-      payment_status: 'Not_Submitted' | PaymentStatus;
-      payment_id: number | null;
-      amount: string | null;
-      receipt_url: string | null;
-      reviewer_reply: string | null;
-      reviewed_at: Date | null;
-    }>(
+    query<StudentPaymentStatusEntry>(
       `SELECT u.id AS student_id,
               u.full_name,
               u.email,
@@ -243,7 +255,7 @@ export async function listPaymentsOverview(
               p.reviewer_reply,
               p.reviewed_at
        FROM users u
-       INNER JOIN student_profiles sp ON sp.user_id = u.id
+       LEFT JOIN student_profiles sp ON sp.user_id = u.id
        LEFT JOIN circle_systems cs ON cs.id = sp.circle_system_id
        LEFT JOIN users t ON t.id = sp.teacher_id
        LEFT JOIN payments p
@@ -294,7 +306,8 @@ async function getPaymentViewById(paymentId: number): Promise<PaymentViewRow> {
   return res.rows[0];
 }
 
-async function notifyTeacherAndAdminsOnPayment(
+// Route uploaded payment receipts ONLY to SuperAdmin and the supervising Supervisor (not Teacher)
+async function notifySupervisorsAndAdminsOnPayment(
   studentId: string,
   studentName: string,
   month: number,
@@ -303,12 +316,17 @@ async function notifyTeacherAndAdminsOnPayment(
   isResubmission: boolean
 ): Promise<void> {
   const recipientsRes = await query<{ id: string }>(
-    `SELECT DISTINCT id
-     FROM users
-     WHERE status = 'Approved'
+    `SELECT DISTINCT u.id
+     FROM users u
+     WHERE u.status = 'Approved'
        AND (
-         role = 'SuperAdmin'
-         OR id IN (SELECT teacher_id FROM student_profiles WHERE user_id = $1 AND teacher_id IS NOT NULL)
+         u.role = 'SuperAdmin'
+         OR u.id IN (
+           SELECT st.supervisor_id
+           FROM supervisor_teachers st
+           INNER JOIN student_profiles sp ON sp.teacher_id = st.teacher_id
+           WHERE sp.user_id = $1
+         )
        )`,
     [studentId]
   );
@@ -317,7 +335,7 @@ async function notifyTeacherAndAdminsOnPayment(
   const title = isResubmission
     ? `إعادة رفع إيصال دفع من ${studentName}`
     : `إيصال دفع شهري جديد من ${studentName}`;
-  const body = `رفع الطالب ${studentName} صورة إيصال الدفع لشهر ${month}/${year} وبانتظار المراجعة والاعتماد.`;
+  const body = `رفع الطالب ${studentName} صورة إيصال الدفع لشهر ${month}/${year} وبانتظار مراجعة المشرفة أو الإدارة.`;
 
   await dispatchBulkNotifications(recipientIds, {
     title,
@@ -326,11 +344,7 @@ async function notifyTeacherAndAdminsOnPayment(
     referenceId: paymentId
   });
 
-  await sendAdminAlertEmail(
-    title,
-    `<p>${body}</p>`,
-    body
-  ).catch(() => undefined);
+  await sendAdminAlertEmail(title, `<p>${body}</p>`, body).catch(() => undefined);
 }
 
 export async function submitPayment(
@@ -371,7 +385,6 @@ export async function submitPayment(
       );
     }
 
-    // status === 'Rejected': allow re-upload / editing within the same month
     await query(
       `UPDATE payments
        SET amount = COALESCE($1, amount),
@@ -415,7 +428,7 @@ export async function submitPayment(
       }
     });
 
-    await notifyTeacherAndAdminsOnPayment(
+    await notifySupervisorsAndAdminsOnPayment(
       actor.id,
       actor.fullName,
       billingMonth,
@@ -462,7 +475,7 @@ export async function submitPayment(
     }
   });
 
-  await notifyTeacherAndAdminsOnPayment(
+  await notifySupervisorsAndAdminsOnPayment(
     actor.id,
     actor.fullName,
     billingMonth,
@@ -501,14 +514,14 @@ export async function updateRejectedPayment(
   }
 
   const existing = existingRes.rows[0];
-  if (existing.student_id !== actor.id) {
+  if (actor.role !== 'SuperAdmin' && existing.student_id !== actor.id) {
     throw new AppError(403, 'ليس لديك صلاحية لتعديل هذا الدفع.');
   }
 
   if (existing.status !== 'Rejected') {
     throw new AppError(
       409,
-      'لا يمكن تعديل إيصال الدفع إلا إذا قامت الإدارة أو المعلمة برفضه أو الإبلاغ عن خطأ.'
+      'لا يمكن تعديل إيصال الدفع إلا إذا قامت الإدارة أو المشرفة برفضه أو الإبلاغ عن خطأ.'
     );
   }
 
@@ -557,7 +570,7 @@ export async function updateRejectedPayment(
     }
   });
 
-  await notifyTeacherAndAdminsOnPayment(
+  await notifySupervisorsAndAdminsOnPayment(
     actor.id,
     actor.fullName,
     existing.billing_month,
@@ -595,8 +608,8 @@ export async function reviewPayment(
 
   const row = existingRes.rows[0];
 
-  if (actor.role === 'Teacher' && row.teacher_id !== actor.id) {
-    throw new AppError(403, 'لا يمكنك مراجعة دفعات طالب غير مسند إليك.');
+  if (actor.role === 'Supervisor') {
+    await assertSupervisorOwnsTeacher(actor.id, row.teacher_id);
   }
 
   await query(
@@ -673,8 +686,8 @@ export async function sendPaymentReminder(
   }
 
   const student = studentRes.rows[0];
-  if (actor.role === 'Teacher' && student.teacher_id !== actor.id) {
-    throw new AppError(403, 'لا يمكنك إرسال تذكير لطالب غير مسند إليك.');
+  if (actor.role === 'Supervisor') {
+    await assertSupervisorOwnsTeacher(actor.id, student.teacher_id);
   }
 
   const bodyMessage =
@@ -709,4 +722,95 @@ export async function sendPaymentReminder(
   });
 
   return { student_id: student.id, student_name: student.full_name };
+}
+
+export async function sendBulkPaymentReminders(
+  actor: AuthenticatedUser,
+  input: RemindAllPaymentsInput
+): Promise<{ reminded_count: number; student_ids: string[] }> {
+  const conditions: string[] = [
+    `u.role = 'Student'`,
+    `u.status = 'Approved'`,
+    `(p.id IS NULL OR p.status = 'Rejected')`
+  ];
+  const params: unknown[] = [input.billing_month, input.billing_year];
+
+  if (actor.role === 'Supervisor') {
+    if (input.teacher_id) {
+      await assertSupervisorOwnsTeacher(actor.id, input.teacher_id);
+    }
+    params.push(actor.id);
+    conditions.push(
+      `sp.teacher_id IN (SELECT teacher_id FROM supervisor_teachers WHERE supervisor_id = $${params.length})`
+    );
+  }
+
+  if (input.teacher_id) {
+    params.push(input.teacher_id);
+    conditions.push(`sp.teacher_id = $${params.length}`);
+  }
+
+  const unpaidRes = await query<{
+    id: string;
+    full_name: string;
+    email: string;
+  }>(
+    `SELECT u.id, u.full_name, u.email
+     FROM users u
+     LEFT JOIN student_profiles sp ON sp.user_id = u.id
+     LEFT JOIN payments p
+       ON p.student_id = u.id
+      AND p.billing_month = $1
+      AND p.billing_year = $2
+     WHERE ${conditions.join(' AND ')}
+     ORDER BY u.full_name ASC`,
+    params
+  );
+
+  if (unpaidRes.rows.length === 0) {
+    return { reminded_count: 0, student_ids: [] };
+  }
+
+  const studentIds = unpaidRes.rows.map((s) => s.id);
+  const bodyMessage =
+    input.message?.trim() ||
+    `تذكير بموعد الدفع لاشتراك شهر ${input.billing_month}/${input.billing_year}، يرجى إتمام التحويل ورفع صورة الإيصال عبر تبويب المدفوعات.`;
+
+  await dispatchBulkNotifications(studentIds, {
+    title: `تذكير بموعد الدفع — ${input.billing_month}/${input.billing_year}`,
+    body: bodyMessage,
+    type: 'Payment_Reminder',
+    referenceId: `${input.billing_year}-${input.billing_month}`
+  });
+
+  await Promise.allSettled(
+    unpaidRes.rows.map((st) =>
+      sendEmail({
+        to: st.email,
+        subject: `تذكير بموعد دفع اشتراك شهر ${input.billing_month}/${input.billing_year} - أكاديمية درب القرآن`,
+        text: bodyMessage,
+        html: `<div dir="rtl" style="font-family: Tahoma, Arial, sans-serif; padding: 16px;"><h3>تذكير بموعد الدفع</h3><p>مرحباً <strong>${st.full_name}</strong>،</p><p>${bodyMessage}</p><p>مع تحيات: ${actor.fullName}</p></div>`
+      })
+    )
+  );
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'PAYMENT_BULK_REMINDER_SENT',
+    targetTable: 'payments',
+    targetId: `${input.billing_year}-${input.billing_month}`,
+    details: {
+      billing_month: input.billing_month,
+      billing_year: input.billing_year,
+      teacher_id: input.teacher_id ?? null,
+      reminded_count: studentIds.length,
+      student_ids: studentIds,
+      message: bodyMessage
+    }
+  });
+
+  return {
+    reminded_count: studentIds.length,
+    student_ids: studentIds
+  };
 }

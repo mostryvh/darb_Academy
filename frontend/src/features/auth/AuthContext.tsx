@@ -1,5 +1,10 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react';
-import { TOKEN_STORAGE_KEY } from '../../api/client';
+import {
+  clearStoredToken,
+  getStoredToken,
+  setStoredToken,
+  TOKEN_STORAGE_KEY
+} from '../../api/client';
 import { authApi } from '../../api/endpoints';
 import { UserSummary } from '../../api/types';
 
@@ -15,20 +20,18 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_STORAGE_KEY));
+  const [token, setToken] = useState<string | null>(() => getStoredToken());
   const [user, setUser] = useState<UserSummary | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(() =>
-    Boolean(localStorage.getItem(TOKEN_STORAGE_KEY))
-  );
+  const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(getStoredToken()));
 
   const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    clearStoredToken();
     setToken(null);
     setUser(null);
   }, []);
 
   const refreshMe = useCallback(async () => {
-    const activeToken = localStorage.getItem(TOKEN_STORAGE_KEY);
+    const activeToken = getStoredToken();
     if (!activeToken) {
       setUser(null);
       setIsLoading(false);
@@ -37,6 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     try {
       const res = await authApi.me();
+      setToken(activeToken);
       setUser(res.data.user);
     } catch {
       logout();
@@ -49,8 +53,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refreshMe();
   }, [refreshMe]);
 
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== TOKEN_STORAGE_KEY) return;
+      if (event.newValue === null && token && event.oldValue === token) {
+        clearStoredToken();
+        setToken(null);
+        setUser(null);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [token]);
+
   const setSession = useCallback((newToken: string, newUser: UserSummary) => {
-    localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
+    setStoredToken(newToken);
     setToken(newToken);
     setUser(newUser);
   }, []);

@@ -814,7 +814,7 @@ export async function confirmStudentSchedule(
   }
 
   const row = existing.rows[0];
-  if (row.student_id !== actor.id) {
+  if (actor.role !== 'SuperAdmin' && row.student_id !== actor.id) {
     throw new AppError(403, 'لا يمكنك تأكيد موعد طالب آخر.');
   }
 

@@ -41,7 +41,7 @@ type StaffSubTab = 'submitted' | 'paid' | 'unpaid';
 export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
   const { user } = useAuth();
   const isStudent = user?.role === 'Student';
-  const isAdmin = user?.role === 'SuperAdmin';
+  const canFilterTeachers = user?.role === 'SuperAdmin' || user?.role === 'Supervisor';
 
   const now = new Date();
   const [month, setMonth] = useState<number>(now.getMonth() + 1);
@@ -60,6 +60,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
   const [reviewTarget, setReviewTarget] = useState<PaymentItem | null>(null);
   const [reviewReply, setReviewReply] = useState('');
   const [remindTarget, setRemindTarget] = useState<StudentPaymentStatusEntry | null>(null);
+  const [remindAllOpen, setRemindAllOpen] = useState(false);
   const [remindMessage, setRemindMessage] = useState('');
 
   // Student upload / edit state
@@ -82,9 +83,9 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
           month,
           year,
           status: statusFilter || undefined,
-          teacher_id: isAdmin && teacherFilter ? teacherFilter : undefined
+          teacher_id: canFilterTeachers && teacherFilter ? teacherFilter : undefined
         }),
-        isAdmin
+        canFilterTeachers
           ? usersApi.list({ role: 'Teacher', status: 'Approved', limit: 100 })
           : Promise.resolve(null)
       ]);
@@ -104,7 +105,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
     } finally {
       setLoading(false);
     }
-  }, [month, year, statusFilter, teacherFilter, isAdmin, isStudent]);
+  }, [month, year, statusFilter, teacherFilter, canFilterTeachers, isStudent]);
 
   useEffect(() => {
     void loadData();
@@ -214,27 +215,48 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
     }
   };
 
+  const defaultReminderText = `تذكير بموعد سداد اشتراك ${formatArabicMonth(month, year)}، يرجى التحويل ورفع صورة الإيصال عبر تبويب المدفوعات.`;
+
   const openRemindModal = (st: StudentPaymentStatusEntry) => {
+    setRemindAllOpen(false);
     setRemindTarget(st);
-    setRemindMessage(
-      `تذكير بموعد سداد اشتراك ${formatArabicMonth(month, year)}، يرجى التحويل ورفع صورة الإيصال عبر تبويب المدفوعات.`
-    );
+    setRemindMessage(defaultReminderText);
+  };
+
+  const openRemindAllModal = () => {
+    setRemindTarget(null);
+    setRemindAllOpen(true);
+    setRemindMessage(defaultReminderText);
   };
 
   const handleSendReminder = async (e: FormEvent) => {
     e.preventDefault();
-    if (!remindTarget) return;
+    if (!remindTarget && !remindAllOpen) return;
     setSubmitting(true);
     setError(null);
     try {
-      const res = await paymentsApi.remind({
-        student_id: remindTarget.student_id,
-        billing_month: month,
-        billing_year: year,
-        message: remindMessage.trim() || undefined
-      });
-      setRemindTarget(null);
-      setFeedback(res.message ?? `تم إرسال التذكير إلى ${remindTarget.full_name}.`);
+      if (remindAllOpen) {
+        const res = await paymentsApi.remindAll({
+          billing_month: month,
+          billing_year: year,
+          teacher_id: canFilterTeachers && teacherFilter ? teacherFilter : undefined,
+          message: remindMessage.trim() || undefined
+        });
+        setRemindAllOpen(false);
+        setFeedback(
+          res.message ??
+            `تم إرسال تذكير بالدفع إلى ${res.data.reminded_count} طالب بنجاح.`
+        );
+      } else if (remindTarget) {
+        const res = await paymentsApi.remind({
+          student_id: remindTarget.student_id,
+          billing_month: month,
+          billing_year: year,
+          message: remindMessage.trim() || undefined
+        });
+        setRemindTarget(null);
+        setFeedback(res.message ?? `تم إرسال التذكير إلى ${remindTarget.full_name}.`);
+      }
     } catch (err) {
       setError(extractApiErrorMessage(err));
     } finally {
@@ -320,7 +342,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                 <option value="Approved">معتمد</option>
                 <option value="Rejected">مرفوض</option>
               </select>
-              {isAdmin && (
+              {canFilterTeachers && (
                 <select
                   value={teacherFilter}
                   onChange={(e) => setTeacherFilter(e.target.value)}
@@ -342,8 +364,8 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
       {/* ─── STUDENT VIEW ────────────────────────────────────────────────────── */}
       {isStudent && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <section className="lg:col-span-1 bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-5 space-y-4 h-fit">
-            <div className="flex items-center justify-between gap-2">
+          <section className="lg:col-span-1 min-w-0 overflow-hidden bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-5 space-y-4 h-fit">
+            <div className="flex items-center justify-between gap-2 min-w-0">
               <h3 className="text-sm font-extrabold">
                 حالة دفع {formatArabicMonth(month, year)}
               </h3>
@@ -362,7 +384,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                 جارٍ التحميل...
               </p>
             ) : currentPayment && currentPayment.status !== 'Rejected' ? (
-              <div className="space-y-3">
+              <div className="space-y-3 min-w-0">
                 <div
                   className={`p-3 rounded-[10px] text-xs font-bold leading-relaxed ${
                     currentPayment.status === 'Approved'
@@ -375,39 +397,41 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                     : 'تم استلام إيصال هذا الشهر وهو قيد المراجعة. لا يمكن تعديل الإيصال أو إعادة رفعه إلا إذا تم رفضه أو الإبلاغ عن خطأ.'}
                 </div>
 
-                <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle space-y-1.5 text-xs">
+                <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle space-y-1.5 text-xs min-w-0 overflow-hidden">
                   {currentPayment.amount && (
-                    <p>
+                    <p className="break-words">
                       <strong>المبلغ:</strong> {currentPayment.amount}
                     </p>
                   )}
                   {currentPayment.transfer_reference && (
-                    <p>
+                    <p className="break-words">
                       <strong>مرجع التحويل:</strong> {currentPayment.transfer_reference}
                     </p>
                   )}
                   {currentPayment.student_notes && (
-                    <p>
+                    <p className="break-words">
                       <strong>ملاحظاتك:</strong> {currentPayment.student_notes}
                     </p>
                   )}
                   {currentPayment.reviewer_reply && (
-                    <p className="text-brand-emerald dark:text-brand-gold font-bold">
+                    <p className="text-brand-emerald dark:text-brand-gold font-bold break-words">
                       <strong>رد المراجعة:</strong> {currentPayment.reviewer_reply}
                     </p>
                   )}
                 </div>
 
-                <AttachmentPreviewLink
-                  attachment={{
-                    url: currentPayment.receipt_url,
-                    name: currentPayment.receipt_name,
-                    mime: currentPayment.receipt_mime,
-                    size: currentPayment.receipt_size
-                  }}
-                  onPreview={setPreviewAttachment}
-                  labelPrefix="الإيصال:"
-                />
+                <div className="min-w-0 max-w-full overflow-hidden">
+                  <AttachmentPreviewLink
+                    attachment={{
+                      url: currentPayment.receipt_url,
+                      name: currentPayment.receipt_name,
+                      mime: currentPayment.receipt_mime,
+                      size: currentPayment.receipt_size
+                    }}
+                    onPreview={setPreviewAttachment}
+                    labelPrefix="الإيصال:"
+                  />
+                </div>
               </div>
             ) : (
               <form
@@ -480,9 +504,9 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                       ? 'صورة إيصال التحويل الجديدة (اختياري إذا أردت الإبقاء على السابقة)'
                       : 'صورة إيصال التحويل *'}
                   </label>
-                  <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-[10px] border border-dashed border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-xs font-semibold cursor-pointer hover:border-brand-gold transition-colors">
-                    <Paperclip className="w-4 h-4 text-brand-gold" />
-                    <span>
+                  <label className="flex items-center justify-center gap-2 w-full min-w-0 overflow-hidden px-3 py-2.5 rounded-[10px] border border-dashed border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-xs font-semibold cursor-pointer hover:border-brand-gold transition-colors">
+                    <Paperclip className="w-4 h-4 text-brand-gold shrink-0" />
+                    <span className="min-w-0 truncate">
                       {receiptFile ? receiptFile.name : 'اختر صورة الإيصال (PNG/JPG/PDF — حد 5MB)'}
                     </span>
                     <input
@@ -520,7 +544,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
             )}
           </section>
 
-          <section className="lg:col-span-2 space-y-3">
+          <section className="lg:col-span-2 min-w-0 space-y-3">
             <h3 className="text-sm font-extrabold">سجل مدفوعاتي الشهرية</h3>
             {!overview || overview.payments.length === 0 ? (
               <div className="p-8 text-center rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-sm text-light-secondary dark:text-dark-secondary">
@@ -530,7 +554,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
               overview.payments.map((p) => (
                 <div
                   key={p.id}
-                  className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2.5"
+                  className="min-w-0 overflow-hidden p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-extrabold">
@@ -545,7 +569,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                   </div>
                   {p.reviewer_reply && (
                     <p
-                      className={`text-xs font-bold p-2.5 rounded-[8px] ${
+                      className={`text-xs font-bold p-2.5 rounded-[8px] break-words ${
                         p.status === 'Rejected'
                           ? 'bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark'
                           : 'bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark'
@@ -554,17 +578,19 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                       رد {p.reviewer_name ?? 'الإدارة'}: {p.reviewer_reply}
                     </p>
                   )}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <AttachmentPreviewLink
-                      attachment={{
-                        url: p.receipt_url,
-                        name: p.receipt_name,
-                        mime: p.receipt_mime,
-                        size: p.receipt_size
-                      }}
-                      onPreview={setPreviewAttachment}
-                      labelPrefix="الإيصال:"
-                    />
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0 max-w-full overflow-hidden">
+                      <AttachmentPreviewLink
+                        attachment={{
+                          url: p.receipt_url,
+                          name: p.receipt_name,
+                          mime: p.receipt_mime,
+                          size: p.receipt_size
+                        }}
+                        onPreview={setPreviewAttachment}
+                        labelPrefix="الإيصال:"
+                      />
+                    </div>
                     {p.status === 'Rejected' && (p.billing_month !== month || p.billing_year !== year) && (
                       <button
                         type="button"
@@ -572,7 +598,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                           setMonth(p.billing_month);
                           setYear(p.billing_year);
                         }}
-                        className="px-3 py-1.5 rounded-[8px] bg-brand-gold text-brand-emerald text-xs font-bold"
+                        className="shrink-0 px-3 py-1.5 rounded-[8px] bg-brand-gold text-brand-emerald text-xs font-bold"
                       >
                         تعديل وإعادة رفع الإيصال
                       </button>
@@ -585,7 +611,7 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
         </div>
       )}
 
-      {/* ─── TEACHER & ADMIN VIEW ────────────────────────────────────────────── */}
+      {/* ─── SUPERVISOR & ADMIN VIEW ─────────────────────────────────────────── */}
       {!isStudent && (
         <>
           {/* Summary KPI Row */}
@@ -717,17 +743,19 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                                   </div>
                                 )}
                               </td>
-                              <td className="py-3 px-4">
-                                <AttachmentPreviewLink
-                                  attachment={{
-                                    url: p.receipt_url,
-                                    name: p.receipt_name,
-                                    mime: p.receipt_mime,
-                                    size: p.receipt_size
-                                  }}
-                                  onPreview={setPreviewAttachment}
-                                  labelPrefix="معاينة"
-                                />
+                              <td className="py-3 px-4 max-w-[240px]">
+                                <div className="min-w-0 max-w-full overflow-hidden">
+                                  <AttachmentPreviewLink
+                                    attachment={{
+                                      url: p.receipt_url,
+                                      name: p.receipt_name,
+                                      mime: p.receipt_mime,
+                                      size: p.receipt_size
+                                    }}
+                                    onPreview={setPreviewAttachment}
+                                    labelPrefix="معاينة"
+                                  />
+                                </div>
                               </td>
                               <td className="py-3 px-4 space-y-1">
                                 <StatusBadge
@@ -799,17 +827,19 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
                                   ? new Date(st.reviewed_at).toLocaleDateString('ar-EG')
                                   : '—'}
                               </td>
-                              <td className="py-3 px-4">
+                              <td className="py-3 px-4 max-w-[240px]">
                                 {st.receipt_url && (
-                                  <AttachmentPreviewLink
-                                    attachment={{
-                                      url: st.receipt_url,
-                                      name: 'عرض الإيصال',
-                                      mime: null
-                                    }}
-                                    onPreview={setPreviewAttachment}
-                                    labelPrefix=""
-                                  />
+                                  <div className="min-w-0 max-w-full overflow-hidden">
+                                    <AttachmentPreviewLink
+                                      attachment={{
+                                        url: st.receipt_url,
+                                        name: 'عرض الإيصال',
+                                        mime: null
+                                      }}
+                                      onPreview={setPreviewAttachment}
+                                      labelPrefix=""
+                                    />
+                                  </div>
                                 )}
                               </td>
                             </tr>
@@ -823,68 +853,88 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
 
               {/* Sub-tab 3: Unpaid students + Payment Reminder */}
               {staffSubTab === 'unpaid' && (
-                <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[680px] text-right text-sm">
-                      <thead className="bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs text-light-secondary dark:text-dark-secondary">
-                        <tr>
-                          <th className="py-3 px-4">الطالب</th>
-                          <th className="py-3 px-4">الهاتف / ولي الأمر</th>
-                          <th className="py-3 px-4">النظام / المعلمة</th>
-                          <th className="py-3 px-4">الحالة</th>
-                          <th className="py-3 px-4">تذكير</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-light-border dark:divide-dark-border">
-                        {!overview || overview.unpaid_students.length === 0 ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+                    <div className="text-xs font-bold text-light-secondary dark:text-dark-secondary">
+                      إجمالي من لم يدفع / يحتاج إعادة رفع:{' '}
+                      <span className="text-status-alert-text dark:text-status-alert-text-dark font-extrabold">
+                        {overview?.unpaid_students.length ?? 0}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!overview || overview.unpaid_students.length === 0 || submitting}
+                      onClick={openRemindAllModal}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-gold hover:bg-brand-gold-hover text-brand-emerald text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <BellRing className="w-4 h-4 shrink-0" />
+                      <span>إرسال تذكير للجميع</span>
+                    </button>
+                  </div>
+
+                  <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[680px] text-right text-sm">
+                        <thead className="bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs text-light-secondary dark:text-dark-secondary">
                           <tr>
-                            <td colSpan={5} className="py-8 text-center text-light-secondary dark:text-dark-secondary">
-                              جميع الطلاب قاموا برفع واعتماد الدفع لهذا الشهر.
-                            </td>
+                            <th className="py-3 px-4">الطالب</th>
+                            <th className="py-3 px-4">الهاتف / ولي الأمر</th>
+                            <th className="py-3 px-4">النظام / المعلمة</th>
+                            <th className="py-3 px-4">الحالة</th>
+                            <th className="py-3 px-4">تذكير</th>
                           </tr>
-                        ) : (
-                          overview.unpaid_students.map((st) => (
-                            <tr key={st.student_id}>
-                              <td className="py-3 px-4 font-extrabold">{st.full_name}</td>
-                              <td className="py-3 px-4 text-xs text-light-secondary dark:text-dark-secondary">
-                                <div>الطالب: {st.phone}</div>
-                                <div>ولي الأمر: {st.guardian_phone}</div>
-                              </td>
-                              <td className="py-3 px-4 text-xs">
-                                <div>{st.circle_system_name ?? 'غير محدد'}</div>
-                                <div className="text-light-secondary dark:text-dark-secondary">
-                                  {st.teacher_name ?? '—'}
-                                </div>
-                              </td>
-                              <td className="py-3 px-4">
-                                {st.payment_status === 'Rejected' ? (
-                                  <div className="space-y-1">
-                                    <StatusBadge label="مرفوض (يحتاج إعادة رفع)" variant="alert" />
-                                    {st.reviewer_reply && (
-                                      <p className="text-[11px] text-status-alert-text dark:text-status-alert-text-dark">
-                                        {st.reviewer_reply}
-                                      </p>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <StatusBadge label="لم يرفع إيصالاً" variant="pending" />
-                                )}
-                              </td>
-                              <td className="py-3 px-4">
-                                <button
-                                  type="button"
-                                  onClick={() => openRemindModal(st)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-brand-gold hover:bg-brand-gold-hover text-brand-emerald text-xs font-bold"
-                                >
-                                  <BellRing className="w-3.5 h-3.5" />
-                                  <span>تذكير بموعد الدفع</span>
-                                </button>
+                        </thead>
+                        <tbody className="divide-y divide-light-border dark:divide-dark-border">
+                          {!overview || overview.unpaid_students.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="py-8 text-center text-light-secondary dark:text-dark-secondary">
+                                جميع الطلاب قاموا برفع واعتماد الدفع لهذا الشهر.
                               </td>
                             </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
+                          ) : (
+                            overview.unpaid_students.map((st) => (
+                              <tr key={st.student_id}>
+                                <td className="py-3 px-4 font-extrabold">{st.full_name}</td>
+                                <td className="py-3 px-4 text-xs text-light-secondary dark:text-dark-secondary">
+                                  <div>الطالب: {st.phone}</div>
+                                  <div>ولي الأمر: {st.guardian_phone}</div>
+                                </td>
+                                <td className="py-3 px-4 text-xs">
+                                  <div>{st.circle_system_name ?? 'غير محدد'}</div>
+                                  <div className="text-light-secondary dark:text-dark-secondary">
+                                    {st.teacher_name ?? '—'}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4">
+                                  {st.payment_status === 'Rejected' ? (
+                                    <div className="space-y-1">
+                                      <StatusBadge label="مرفوض (يحتاج إعادة رفع)" variant="alert" />
+                                      {st.reviewer_reply && (
+                                        <p className="text-[11px] text-status-alert-text dark:text-status-alert-text-dark">
+                                          {st.reviewer_reply}
+                                        </p>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <StatusBadge label="لم يرفع إيصالاً" variant="pending" />
+                                  )}
+                                </td>
+                                <td className="py-3 px-4">
+                                  <button
+                                    type="button"
+                                    onClick={() => openRemindModal(st)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-brand-gold hover:bg-brand-gold-hover text-brand-emerald text-xs font-bold"
+                                  >
+                                    <BellRing className="w-3.5 h-3.5" />
+                                    <span>تذكير بموعد الدفع</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
               )}
@@ -983,13 +1033,25 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
         )}
       </Modal>
 
-      {/* Send Payment Reminder Modal */}
+      {/* Send Payment Reminder Modal (Single or All Unpaid) */}
       <Modal
-        isOpen={Boolean(remindTarget)}
-        onClose={() => setRemindTarget(null)}
-        title={`إرسال تذكير بالدفع إلى: ${remindTarget?.full_name ?? ''}`}
+        isOpen={Boolean(remindTarget) || remindAllOpen}
+        onClose={() => {
+          setRemindTarget(null);
+          setRemindAllOpen(false);
+        }}
+        title={
+          remindAllOpen
+            ? `إرسال تذكير بالدفع لجميع غير المسددين (${overview?.unpaid_students.length ?? 0})`
+            : `إرسال تذكير بالدفع إلى: ${remindTarget?.full_name ?? ''}`
+        }
       >
         <form onSubmit={(e) => void handleSendReminder(e)} className="space-y-3.5">
+          {remindAllOpen && (
+            <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle text-xs font-semibold text-light-secondary dark:text-dark-secondary">
+              سيتم إرسال إشعار فوري داخل المنصة ورسالة تذكير لجميع الطلاب غير المسددين أو المرفوضة إيصالاتهم ضمن النطاق المحدد ({overview?.unpaid_students.length ?? 0} طالب).
+            </div>
+          )}
           <div>
             <label className="block text-xs font-bold mb-1">نص رسالة التذكير</label>
             <textarea
@@ -1003,7 +1065,10 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setRemindTarget(null)}
+              onClick={() => {
+                setRemindTarget(null);
+                setRemindAllOpen(false);
+              }}
               className="px-4 py-2 rounded-[10px] border border-light-border dark:border-dark-border text-xs font-bold"
             >
               إلغاء
@@ -1014,7 +1079,13 @@ export function PaymentsTab({ onChanged }: { onChanged?: () => void }) {
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold disabled:opacity-60"
             >
               <Send className="w-4 h-4" />
-              <span>{submitting ? 'جارٍ الإرسال...' : 'إرسال التذكير الآن'}</span>
+              <span>
+                {submitting
+                  ? 'جارٍ الإرسال...'
+                  : remindAllOpen
+                    ? 'إرسال التذكير للجميع'
+                    : 'إرسال التذكير الآن'}
+              </span>
             </button>
           </div>
         </form>

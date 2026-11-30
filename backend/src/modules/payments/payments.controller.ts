@@ -5,6 +5,7 @@ import * as paymentsService from './payments.service';
 import {
   listPaymentsQuerySchema,
   paymentIdParamSchema,
+  remindAllPaymentsSchema,
   remindPaymentSchema,
   reviewPaymentSchema,
   submitPaymentSchema,
@@ -140,6 +141,31 @@ export async function remindPayment(
     res.status(200).json({
       success: true,
       message: `تم إرسال تذكير بموعد الدفع إلى ${result.student_name} بنجاح.`,
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function remindAllPayments(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const body = remindAllPaymentsSchema.parse(req.body);
+    const result = await paymentsService.sendBulkPaymentReminders(req.user, body);
+
+    res.status(200).json({
+      success: true,
+      message:
+        result.reminded_count > 0
+          ? `تم إرسال تذكير بموعد الدفع إلى (${result.reminded_count}) طالب غير مسدد بنجاح.`
+          : 'لا يوجد طلاب غير مسددين لإرسال تذكير إليهم في النطاق المحدد.',
       data: result
     });
   } catch (error) {

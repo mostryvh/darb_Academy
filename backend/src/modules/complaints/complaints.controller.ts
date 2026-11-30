@@ -9,6 +9,25 @@ import {
   replyComplaintSchema
 } from './complaints.validation';
 
+export async function listComplaintTargets(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const targets = await complaintsService.listComplaintTargets(req.user);
+    res.status(200).json({
+      success: true,
+      data: { targets }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function listComplaints(
   req: Request,
   res: Response,

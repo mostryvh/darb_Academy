@@ -79,6 +79,11 @@ CREATE TABLE schedules (
     session_date DATE NOT NULL,
     start_time TIME NOT NULL,
     status session_status NOT NULL DEFAULT 'Scheduled',
+    approval_status VARCHAR(20) NOT NULL DEFAULT 'Approved' CHECK (approval_status IN ('Pending', 'Approved', 'Rejected')),
+    approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    student_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    student_confirmed_at TIMESTAMPTZ,
     notes TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -123,7 +128,7 @@ CREATE TABLE complaints (
     id SERIAL PRIMARY KEY,
     complainant_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    target_role user_role NOT NULL CHECK (target_role IN ('Student', 'Teacher', 'Supervisor')),
+    target_role user_role NOT NULL CHECK (target_role IN ('SuperAdmin', 'Student', 'Teacher', 'Supervisor')),
     message TEXT NOT NULL,
     edited_message TEXT,
     is_forwarded_to_target BOOLEAN NOT NULL DEFAULT FALSE,

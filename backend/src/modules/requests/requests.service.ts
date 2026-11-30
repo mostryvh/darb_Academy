@@ -47,6 +47,39 @@ const REQUEST_SELECT = `
   LEFT JOIN users rev ON rev.id = r.reviewed_by
 `;
 
+export async function listStudentsDirectory(actor: AuthenticatedUser): Promise<
+  Array<{
+    id: string;
+    full_name: string;
+    circle_system_name: string | null;
+    is_assigned_to_me: boolean;
+  }>
+> {
+  const result = await query<{
+    id: string;
+    full_name: string;
+    circle_system_name: string | null;
+    teacher_id: string | null;
+  }>(
+    `SELECT u.id,
+            u.full_name,
+            cs.name AS circle_system_name,
+            sp.teacher_id
+     FROM users u
+     INNER JOIN student_profiles sp ON sp.user_id = u.id
+     LEFT JOIN circle_systems cs ON cs.id = sp.circle_system_id
+     WHERE u.role = 'Student' AND u.status = 'Approved'
+     ORDER BY u.full_name ASC`
+  );
+
+  return result.rows.map((row) => ({
+    id: row.id,
+    full_name: row.full_name,
+    circle_system_name: row.circle_system_name,
+    is_assigned_to_me: row.teacher_id === actor.id
+  }));
+}
+
 export async function listRequests(
   actor: AuthenticatedUser,
   filters: ListRequestsQuery

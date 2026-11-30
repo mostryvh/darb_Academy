@@ -32,7 +32,23 @@ export const listSchedulesQuerySchema = z.object({
   teacher_id: z.string().uuid('معرف المعلمة غير صالح.').optional(),
   month: z.coerce.number().int().min(1).max(12).optional(),
   year: z.coerce.number().int().min(2020).max(2100).optional(),
-  status: z.enum(['Scheduled', 'Completed', 'Absent', 'Cancelled']).optional()
+  status: z.enum(['Scheduled', 'Completed', 'Absent', 'Cancelled']).optional(),
+  approval_status: z.enum(['Pending', 'Approved', 'Rejected']).optional()
+});
+
+export const approveScheduleSchema = z.object({
+  approval_status: z.enum(['Approved', 'Rejected'], {
+    required_error: 'قرار الاعتماد مطلوب.'
+  })
+});
+
+export const approveBatchSchedulesSchema = z.object({
+  schedule_ids: z
+    .array(z.coerce.number().int().positive())
+    .min(1, 'يرجى تحديد موعد واحد على الأقل.'),
+  approval_status: z.enum(['Approved', 'Rejected'], {
+    required_error: 'قرار الاعتماد مطلوب.'
+  })
 });
 
 export const createScheduleSchema = z

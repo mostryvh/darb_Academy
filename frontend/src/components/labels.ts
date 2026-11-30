@@ -4,6 +4,7 @@ import {
   ComplaintStatus,
   RequestStatus,
   RequestType,
+  ScheduleApprovalStatus,
   SessionMode,
   SessionStatus,
   UserRole
@@ -56,4 +57,10 @@ export const AUDIENCE_LABELS: Record<AudienceType, string> = {
 export const SESSION_MODE_LABELS: Record<SessionMode, string> = {
   Individual: 'فردي',
   Group: 'جماعي'
+};
+
+export const APPROVAL_STATUS_LABELS: Record<ScheduleApprovalStatus, string> = {
+  Pending: 'بانتظار الاعتماد',
+  Approved: 'معتمد',
+  Rejected: 'مرفوض'
 };

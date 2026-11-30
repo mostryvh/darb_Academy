@@ -32,6 +32,7 @@ export interface StudentRecordRow {
 export interface StudentDashboardSummary {
   student: StudentRecordRow;
   period: { month: number; year: number };
+  active_periods: Array<{ month: number; year: number; count: number }>;
   schedule_stats: {
     scheduled: number;
     completed: number;
@@ -238,8 +239,33 @@ export async function getStudentDashboard(
   const student = await assertCanAccessStudent(actor, targetStudentId);
 
   const now = new Date();
-  const month = filters.month ?? now.getUTCMonth() + 1;
-  const year = filters.year ?? now.getUTCFullYear();
+  let month = filters.month ?? now.getUTCMonth() + 1;
+  let year = filters.year ?? now.getUTCFullYear();
+
+  const activePeriodsRes = await query<{ month: number; year: number; count: number }>(
+    `SELECT EXTRACT(MONTH FROM session_date)::int AS month,
+            EXTRACT(YEAR FROM session_date)::int AS year,
+            COUNT(*)::int AS count
+     FROM schedules
+     WHERE student_id = $1 AND approval_status = 'Approved'
+     GROUP BY year, month
+     ORDER BY year ASC, month ASC`,
+    [targetStudentId]
+  );
+
+  // If caller did not specify a month/year and the current month has 0 approved sessions,
+  // auto-select the earliest active period that has approved schedules so the student sees them immediately.
+  if (!filters.month && !filters.year && activePeriodsRes.rows.length > 0) {
+    const hasCurrent = activePeriodsRes.rows.some((p) => p.month === month && p.year === year);
+    if (!hasCurrent) {
+      const upcoming =
+        activePeriodsRes.rows.find(
+          (p) => p.year > year || (p.year === year && p.month >= month)
+        ) ?? activePeriodsRes.rows[0];
+      month = upcoming.month;
+      year = upcoming.year;
+    }
+  }
 
   const [scheduleStatsRes, reportStatsRes, recentReportsRes] = await Promise.all([
     query<{
@@ -255,6 +281,7 @@ export async function getStudentDashboard(
          COUNT(*) FILTER (WHERE status = 'Cancelled')::text AS cancelled
        FROM schedules
        WHERE student_id = $1
+         AND approval_status = 'Approved'
          AND EXTRACT(MONTH FROM session_date) = $2
          AND EXTRACT(YEAR FROM session_date) = $3`,
       [targetStudentId, month, year]
@@ -311,6 +338,7 @@ export async function getStudentDashboard(
   return {
     student,
     period: { month, year },
+    active_periods: activePeriodsRes.rows,
     schedule_stats: {
       scheduled: Number(sRow?.scheduled ?? '0'),
       completed,

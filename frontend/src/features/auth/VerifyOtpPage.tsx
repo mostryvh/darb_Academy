@@ -52,8 +52,8 @@ export function VerifyOtpPage() {
   };
 
   return (
-    <div className="min-h-screen bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[16px] p-7 animate-fade-slide">
+    <div className="min-h-screen bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text flex items-center justify-center p-3 sm:p-4">
+      <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[16px] p-5 sm:p-7 animate-fade-slide">
         {verifiedPendingApproval ? (
           <div className="text-center space-y-4">
             <div className="mx-auto w-14 h-14 rounded-full bg-status-approved-bg dark:bg-status-approved-bg-dark flex items-center justify-center">
@@ -120,7 +120,7 @@ export function VerifyOtpPage() {
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                   placeholder="123456"
-                  className="w-full px-3.5 py-2.5 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-center text-lg font-extrabold tracking-[0.4em] focus:outline-none focus:border-brand-emerald"
+                  className="w-full px-3.5 py-2.5 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-center text-lg font-extrabold tracking-[0.25em] sm:tracking-[0.4em] focus:outline-none focus:border-brand-emerald"
                 />
               </div>
 

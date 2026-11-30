@@ -27,11 +27,26 @@ router.put(
 router.use(authenticateJWT, requireApproved);
 
 router.get('/', schedulesController.listSchedules);
+router.patch(
+  '/approval-batch',
+  authorizeRoles(['SuperAdmin', 'Supervisor']),
+  schedulesController.approveBatchSchedules
+);
 router.get('/:scheduleId', schedulesController.getScheduleById);
 router.post(
   '/',
   authorizeRoles(['SuperAdmin', 'Teacher']),
   schedulesController.createSchedule
+);
+router.patch(
+  '/:scheduleId/approval',
+  authorizeRoles(['SuperAdmin', 'Supervisor']),
+  schedulesController.approveSchedule
+);
+router.patch(
+  '/:scheduleId/confirm',
+  authorizeRoles(['Student']),
+  schedulesController.confirmStudentSchedule
 );
 router.patch(
   '/:scheduleId/status',

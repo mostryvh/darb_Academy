@@ -60,8 +60,8 @@ export function LoginPage() {
         </button>
       </div>
 
-      <div className="flex-1 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[16px] p-7 animate-fade-slide">
+      <div className="flex-1 flex items-center justify-center p-3 sm:p-4">
+        <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[16px] p-5 sm:p-7 animate-fade-slide">
           <div className="text-center mb-6">
             <div className="mx-auto mb-3 w-20 h-20 rounded-[14px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border p-2 flex items-center justify-center">
               <img src="/logo.png" alt="شعار أكاديمية درب القرآن" className="w-full h-full object-contain" />

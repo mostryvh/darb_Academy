@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Check, Edit3, Eye, EyeOff, Plus, Search, ShieldOff, Trash2, UserCheck, X } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import { studentsApi, usersApi } from '../../api/endpoints';
@@ -26,6 +27,7 @@ export function AdminUsersTab({
   onDataChanged,
   defaultFilterStatus = ''
 }: AdminUsersTabProps) {
+  const navigate = useNavigate();
   const { user: currentUser } = useAuth();
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [teachers, setTeachers] = useState<UserSummary[]>([]);
@@ -393,7 +395,7 @@ export function AdminUsersTab({
         <select
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value as UserRole | '')}
-          className="px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
+          className="w-full sm:w-auto px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
         >
           <option value="">كل الأدوار</option>
           <option value="Student">طالب</option>
@@ -405,7 +407,7 @@ export function AdminUsersTab({
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as AccountStatus | '')}
-          className="px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
+          className="w-full sm:w-auto px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
         >
           <option value="">كل الحالات</option>
           <option value="Pending">قيد المراجعة</option>
@@ -420,7 +422,7 @@ export function AdminUsersTab({
             setShowNewPassword(false);
             setCreateOpen(true);
           }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-sm font-bold transition-colors"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-sm font-bold transition-colors"
         >
           <Plus className="w-4 h-4" />
           <span>إضافة مستخدم</span>
@@ -430,7 +432,7 @@ export function AdminUsersTab({
       {/* Users Table */}
       <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
+          <table className="w-full min-w-[680px] text-right text-sm">
             <thead className="bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs text-light-secondary dark:text-dark-secondary">
               <tr>
                 <th className="py-3 px-4 font-bold">الاسم</th>
@@ -457,9 +459,19 @@ export function AdminUsersTab({
                 users.map((u) => (
                   <tr key={u.id} className="hover:bg-light-subtle/50 dark:hover:bg-dark-subtle/50">
                     <td className="py-3 px-4 font-bold">
-                      <div>{u.full_name}</div>
+                      {u.role === 'Student' ? (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/admin/students/${u.id}`)}
+                          className="text-right text-brand-emerald dark:text-brand-gold hover:underline font-extrabold"
+                        >
+                          {u.full_name}
+                        </button>
+                      ) : (
+                        <div>{u.full_name}</div>
+                      )}
                       {!u.is_verified && (
-                        <span className="text-[11px] font-semibold text-status-alert-text dark:text-status-alert-text-dark">
+                        <span className="block text-[11px] font-semibold text-status-alert-text dark:text-status-alert-text-dark">
                           لم يؤكد البريد بعد
                         </span>
                       )}
@@ -493,6 +505,16 @@ export function AdminUsersTab({
                               <span>رفض</span>
                             </button>
                           </>
+                        )}
+                        {u.role === 'Student' && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/admin/students/${u.id}`)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-brand-emerald/40 dark:border-brand-gold/40 text-xs font-bold text-brand-emerald dark:text-brand-gold"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>الملف</span>
+                          </button>
                         )}
                         <button
                           type="button"

@@ -1,9 +1,11 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { CalendarPlus, Edit3, Plus, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Calendar, CalendarPlus, CheckCheck, Edit3, Plus } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import { schedulesApi, studentsApi, usersApi } from '../../api/endpoints';
 import {
   CircleSystem,
+  ScheduleApprovalStatus,
   ScheduleItem,
   SessionMode,
   SessionStatus,
@@ -12,7 +14,8 @@ import {
 } from '../../api/types';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
-import { SESSION_MODE_LABELS, SESSION_STATUS_LABELS } from '../../components/labels';
+import { SESSION_MODE_LABELS } from '../../components/labels';
+import { groupSchedulesByStudent } from '../../components/scheduleUtils';
 
 interface AdminSchedulesTabProps {
   circleSystems: CircleSystem[];
@@ -33,6 +36,7 @@ export function AdminSchedulesTab({
   circleSystems,
   onCircleSystemsChanged
 }: AdminSchedulesTabProps) {
+  const navigate = useNavigate();
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [teachers, setTeachers] = useState<UserSummary[]>([]);
@@ -41,6 +45,7 @@ export function AdminSchedulesTab({
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<SessionStatus | ''>('');
+  const [approvalFilter, setApprovalFilter] = useState<ScheduleApprovalStatus | ''>('');
 
   // Create / Edit Circle System
   const [sysModalOpen, setSysModalOpen] = useState(false);
@@ -76,7 +81,10 @@ export function AdminSchedulesTab({
     setError(null);
     try {
       const [schRes, stuRes, teaRes] = await Promise.all([
-        schedulesApi.listSchedules({ status: statusFilter || undefined }),
+        schedulesApi.listSchedules({
+          status: statusFilter || undefined,
+          approval_status: approvalFilter || undefined
+        }),
         studentsApi.list(),
         usersApi.list({ role: 'Teacher', status: 'Approved', limit: 100 })
       ]);
@@ -88,7 +96,7 @@ export function AdminSchedulesTab({
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, approvalFilter]);
 
   useEffect(() => {
     void loadAll();
@@ -204,24 +212,20 @@ export function AdminSchedulesTab({
     }
   };
 
-  const handleStatusChange = async (id: number, status: SessionStatus) => {
+  const handleApproveStudentSchedules = async (scheduleIds: number[]) => {
+    if (scheduleIds.length === 0) return;
+    setError(null);
     try {
-      await schedulesApi.updateScheduleStatus(id, { status });
+      await schedulesApi.approveBatchSchedules(scheduleIds, 'Approved');
+      setFeedback(`تم اعتماد ${scheduleIds.length} موعداً بنجاح.`);
       await loadAll();
     } catch (err) {
       setError(extractApiErrorMessage(err));
     }
   };
 
-  const handleDeleteSchedule = async (id: number) => {
-    try {
-      await schedulesApi.deleteSchedule(id);
-      setFeedback('تم حذف الموعد.');
-      await loadAll();
-    } catch (err) {
-      setError(extractApiErrorMessage(err));
-    }
-  };
+  const studentScheduleSummaries = groupSchedulesByStudent(schedules);
+  const totalPendingApprovals = schedules.filter((s) => s.approval_status === 'Pending').length;
 
   const selectedStudentsCount =
     studentSelectionMode === 'one' ? (schStudentId ? 1 : 0) : schStudentIds.length;
@@ -305,17 +309,32 @@ export function AdminSchedulesTab({
         </div>
       </section>
 
-      {/* Schedules Section */}
+      {/* Schedules Section (Deduplicated per Student) */}
       <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-extrabold">جدول الحصص والجلسات</h2>
-          <div className="flex items-center gap-2">
+          <div>
+            <h2 className="text-base font-extrabold">جداول الطلاب (ملخص موحّد لكل طالب)</h2>
+            <p className="text-xs text-light-secondary dark:text-dark-secondary mt-0.5">
+              اضغط على اسم الطالب أو «عرض جدول الطالب» لاستعراض كافة حصصه واعتمادها وتعديلها.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <select
+              value={approvalFilter}
+              onChange={(e) => setApprovalFilter(e.target.value as ScheduleApprovalStatus | '')}
+              className="flex-1 sm:flex-none px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-xs font-semibold"
+            >
+              <option value="">كل حالات الاعتماد</option>
+              <option value="Pending">بانتظار الاعتماد ({totalPendingApprovals})</option>
+              <option value="Approved">معتمد</option>
+              <option value="Rejected">مرفوض</option>
+            </select>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as SessionStatus | '')}
-              className="px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-xs font-semibold"
+              className="flex-1 sm:flex-none px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-xs font-semibold"
             >
-              <option value="">كل الحالات</option>
+              <option value="">كل حالات الحصص</option>
               <option value="Scheduled">مجدولة</option>
               <option value="Completed">مكتملة</option>
               <option value="Absent">غائب</option>
@@ -328,7 +347,7 @@ export function AdminSchedulesTab({
                 setSchWeekdays([]);
                 setNewSchOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
             >
               <CalendarPlus className="w-4 h-4" />
               <span>إضافة موعد / جدول</span>
@@ -336,15 +355,28 @@ export function AdminSchedulesTab({
           </div>
         </div>
 
+        {totalPendingApprovals > 0 && (
+          <div className="p-3 rounded-[10px] bg-status-pending-bg dark:bg-status-pending-bg-dark text-status-pending-text dark:text-status-pending-text-dark text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+            <span>يوجد {totalPendingApprovals} موعداً مضافاً من المعلمات وبانتظار اعتماد الإدارة.</span>
+            <button
+              type="button"
+              onClick={() => setApprovalFilter('Pending')}
+              className="underline font-extrabold"
+            >
+              عرض المعلقة فقط
+            </button>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
+          <table className="w-full min-w-[680px] text-right text-sm">
             <thead className="bg-light-subtle dark:bg-dark-subtle border-y border-light-border dark:border-dark-border text-xs text-light-secondary dark:text-dark-secondary">
               <tr>
                 <th className="py-2.5 px-3">الطالب</th>
-                <th className="py-2.5 px-3">المعلمة</th>
-                <th className="py-2.5 px-3">التاريخ والوقت</th>
-                <th className="py-2.5 px-3">الحالة</th>
-                <th className="py-2.5 px-3">تحديث / حذف</th>
+                <th className="py-2.5 px-3">النظام / المعلمة</th>
+                <th className="py-2.5 px-3">ملخص الحصص</th>
+                <th className="py-2.5 px-3">أقرب موعد</th>
+                <th className="py-2.5 px-3">الإجراءات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-light-border dark:divide-dark-border">
@@ -354,43 +386,67 @@ export function AdminSchedulesTab({
                     جارٍ تحميل الجداول...
                   </td>
                 </tr>
-              ) : schedules.length === 0 ? (
+              ) : studentScheduleSummaries.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-light-secondary dark:text-dark-secondary">
                     لا توجد جلسات مسجلة حالياً.
                   </td>
                 </tr>
               ) : (
-                schedules.map((s) => (
-                  <tr key={s.id}>
-                    <td className="py-2.5 px-3 font-bold">{s.student_name}</td>
-                    <td className="py-2.5 px-3 text-xs">{s.teacher_name}</td>
-                    <td className="py-2.5 px-3 text-xs">
-                      {s.session_date} — {s.start_time.slice(0, 5)}
+                studentScheduleSummaries.map((item) => (
+                  <tr key={item.student_id}>
+                    <td className="py-3 px-3">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/admin/students/${item.student_id}`)}
+                        className="font-extrabold text-brand-emerald dark:text-brand-gold hover:underline text-right"
+                      >
+                        {item.student_name}
+                      </button>
                     </td>
-                    <td className="py-2.5 px-3">
-                      <StatusBadge label={SESSION_STATUS_LABELS[s.status]} statusKey={s.status} />
+                    <td className="py-3 px-3 text-xs">
+                      <div className="font-semibold">{item.circle_system_name ?? 'غير محدد'}</div>
+                      <div className="text-light-secondary dark:text-dark-secondary">
+                        {item.teacher_name}
+                      </div>
                     </td>
-                    <td className="py-2.5 px-3">
-                      <div className="flex items-center gap-2">
-                        <select
-                          value={s.status}
-                          onChange={(e) => void handleStatusChange(s.id, e.target.value as SessionStatus)}
-                          className="px-2 py-1 rounded-[8px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-xs"
-                        >
-                          <option value="Scheduled">مجدولة</option>
-                          <option value="Completed">مكتملة</option>
-                          <option value="Absent">غائب</option>
-                          <option value="Cancelled">ملغاة</option>
-                        </select>
+                    <td className="py-3 px-3">
+                      <div className="flex flex-wrap gap-1.5 text-xs">
+                        <StatusBadge label={`الإجمالي: ${item.total_count}`} variant="neutral" />
+                        <StatusBadge label={`مكتمل: ${item.completed_count}`} variant="approved" />
+                        {item.pending_approval_count > 0 && (
+                          <StatusBadge
+                            label={`معلق للاعتماد: ${item.pending_approval_count}`}
+                            variant="pending"
+                          />
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-xs">
+                      {item.next_session_date
+                        ? `${item.next_session_date} — ${item.next_session_time}`
+                        : '—'}
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => void handleDeleteSchedule(s.id)}
-                          className="p-1.5 rounded-[8px] text-status-alert-text dark:text-status-alert-text-dark hover:bg-status-alert-bg dark:hover:bg-status-alert-bg-dark"
-                          aria-label="حذف"
+                          onClick={() => navigate(`/admin/students/${item.student_id}`)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-bold hover:border-brand-gold"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>عرض جدول الطالب</span>
                         </button>
+                        {item.pending_approval_count > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleApproveStudentSchedules(item.pending_ids)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-brand-emerald text-white text-xs font-bold"
+                          >
+                            <CheckCheck className="w-3.5 h-3.5" />
+                            <span>اعتماد الكل</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

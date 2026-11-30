@@ -5,12 +5,12 @@ export const complaintIdParamSchema = z.object({
 });
 
 export const listComplaintsQuerySchema = z.object({
-  target_role: z.enum(['Student', 'Teacher', 'Supervisor']).optional(),
+  target_role: z.enum(['SuperAdmin', 'Student', 'Teacher', 'Supervisor']).optional(),
   status: z.enum(['Open', 'Replied', 'Closed']).optional()
 });
 
 export const createComplaintSchema = z.object({
-  target_user_id: z.string().uuid('معرف الطرف المستهدف غير صالح.'),
+  target_user_id: z.string().uuid('معرف الطرف المستهدف غير صالح.').optional(),
   message: z
     .string({ required_error: 'نص الشكوى مطلوب.' })
     .trim()

@@ -6,6 +6,7 @@ import { LoginPage } from '../features/auth/LoginPage';
 import { RegisterPage } from '../features/auth/RegisterPage';
 import { VerifyOtpPage } from '../features/auth/VerifyOtpPage';
 import { StudentDashboard } from '../features/student/StudentDashboard';
+import { StudentDetailPage } from '../features/students/StudentDetailPage';
 import { SupervisorDashboard } from '../features/supervisor/SupervisorDashboard';
 import { TeacherDashboard } from '../features/teacher/TeacherDashboard';
 import { ProtectedRoute } from './ProtectedRoute';
@@ -48,6 +49,16 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/admin/students/:studentId"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allowedRoles={['SuperAdmin']}>
+              <StudentDetailPage />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
 
       <Route
         path="/supervisor"
@@ -59,6 +70,16 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/supervisor/students/:studentId"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allowedRoles={['Supervisor']}>
+              <StudentDetailPage />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
 
       <Route
         path="/teacher"
@@ -66,6 +87,16 @@ export function AppRoutes() {
           <ProtectedRoute>
             <RoleGuard allowedRoles={['Teacher']}>
               <TeacherDashboard />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/teacher/students/:studentId"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allowedRoles={['Teacher']}>
+              <StudentDetailPage />
             </RoleGuard>
           </ProtectedRoute>
         }

@@ -2,6 +2,8 @@ import { NextFunction, Request, Response } from 'express';
 import { AppError } from '../../middlewares/errorHandler';
 import * as schedulesService from './schedules.service';
 import {
+  approveBatchSchedulesSchema,
+  approveScheduleSchema,
   circleSystemIdParamSchema,
   createCircleSystemSchema,
   createScheduleSchema,
@@ -180,6 +182,85 @@ export async function deleteSchedule(
     res.status(200).json({
       success: true,
       message: 'تم حذف الموعد بنجاح.'
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function approveSchedule(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const { scheduleId } = scheduleIdParamSchema.parse(req.params);
+    const { approval_status } = approveScheduleSchema.parse(req.body);
+    const updated = await schedulesService.reviewScheduleApproval(
+      req.user,
+      [scheduleId],
+      approval_status
+    );
+
+    res.status(200).json({
+      success: true,
+      message:
+        approval_status === 'Approved' ? 'تم اعتماد الموعد بنجاح.' : 'تم رفض الموعد.',
+      data: { schedule: updated[0] }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function approveBatchSchedules(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const { schedule_ids, approval_status } = approveBatchSchedulesSchema.parse(req.body);
+    const updated = await schedulesService.reviewScheduleApproval(
+      req.user,
+      schedule_ids,
+      approval_status
+    );
+
+    res.status(200).json({
+      success: true,
+      message:
+        approval_status === 'Approved'
+          ? `تم اعتماد ${updated.length} موعداً بنجاح.`
+          : `تم رفض ${updated.length} موعداً.`,
+      data: { schedules: updated }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function confirmStudentSchedule(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const { scheduleId } = scheduleIdParamSchema.parse(req.params);
+    const schedule = await schedulesService.confirmStudentSchedule(req.user, scheduleId);
+
+    res.status(200).json({
+      success: true,
+      message: 'تم تأكيد جاهزيتك للجلسة بنجاح.',
+      data: { schedule }
     });
   } catch (error) {
     next(error);

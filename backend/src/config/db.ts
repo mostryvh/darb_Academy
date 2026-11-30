@@ -81,6 +81,45 @@ export async function ensureSchemaUpdates(): Promise<void> {
       ADD COLUMN IF NOT EXISTS attachment_mime VARCHAR(120),
       ADD COLUMN IF NOT EXISTS attachment_size INT;
   `);
+
+  await pool.query(`
+    ALTER TABLE schedules
+      ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'Approved',
+      ADD COLUMN IF NOT EXISTS approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS student_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS student_confirmed_at TIMESTAMPTZ;
+  `);
+
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_schedules_approval_status'
+      ) THEN
+        ALTER TABLE schedules
+          ADD CONSTRAINT chk_schedules_approval_status
+          CHECK (approval_status IN ('Pending', 'Approved', 'Rejected'));
+      END IF;
+    END $$;
+  `);
+
+  await pool.query(`
+    ALTER TABLE complaints
+      DROP CONSTRAINT IF EXISTS complaints_target_role_check;
+  `);
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'complaints_target_role_check'
+      ) THEN
+        ALTER TABLE complaints
+          ADD CONSTRAINT complaints_target_role_check
+          CHECK (target_role IN ('SuperAdmin', 'Student', 'Teacher', 'Supervisor'));
+      END IF;
+    END $$;
+  `);
 }
 
 export async function closeDatabasePool(): Promise<void> {

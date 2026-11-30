@@ -7,7 +7,7 @@ import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { COMPLAINT_STATUS_LABELS, ROLE_LABELS } from '../../components/labels';
 
-type TargetRoleFilter = '' | 'Teacher' | 'Supervisor' | 'Student';
+type TargetRoleFilter = '' | 'SuperAdmin' | 'Teacher' | 'Supervisor' | 'Student';
 
 export function AdminComplaintsTab({ onChanged }: { onChanged: () => void }) {
   const [complaints, setComplaints] = useState<ComplaintItem[]>([]);
@@ -117,6 +117,7 @@ export function AdminComplaintsTab({ onChanged }: { onChanged: () => void }) {
         {(
           [
             { key: '', label: 'الكل' },
+            { key: 'SuperAdmin', label: 'موجهة للإدارة' },
             { key: 'Teacher', label: 'شكاوى المعلمات' },
             { key: 'Supervisor', label: 'شكاوى المشرفات' },
             { key: 'Student', label: 'شكاوى الطلاب' }

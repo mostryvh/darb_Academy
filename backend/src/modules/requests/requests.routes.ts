@@ -8,6 +8,11 @@ const router = Router();
 
 router.use(authenticateJWT, requireApproved);
 
+router.get(
+  '/students-directory',
+  authorizeRoles(['Teacher', 'SuperAdmin']),
+  requestsController.listStudentsDirectory
+);
 router.get('/', requestsController.listRequests);
 router.post(
   '/',

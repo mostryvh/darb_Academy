@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Calendar,
   ClipboardList,
+  FileText,
   LayoutDashboard,
   Megaphone,
   MessageSquareWarning,
@@ -12,11 +13,12 @@ import { CircleSystem } from '../../api/types';
 import { DashboardLayout, SidebarNavItem } from '../../layouts/DashboardLayout';
 import { AdminAnnouncementsTab } from './AdminAnnouncementsTab';
 import { AdminComplaintsTab } from './AdminComplaintsTab';
+import { AdminReportsTab } from './AdminReportsTab';
 import { AdminRequestsTab } from './AdminRequestsTab';
 import { AdminSchedulesTab } from './AdminSchedulesTab';
 import { AdminUsersTab } from './AdminUsersTab';
 
-type AdminTab = 'overview' | 'users' | 'schedules' | 'requests' | 'complaints' | 'announcements';
+type AdminTab = 'overview' | 'users' | 'schedules' | 'requests' | 'complaints' | 'announcements' | 'reports';
 
 export function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
@@ -59,7 +61,8 @@ export function AdminDashboard() {
     { id: 'schedules', label: 'الحلقات والجداول', icon: <Calendar className="w-4 h-4" /> },
     { id: 'requests', label: 'طلبات المعلمات', icon: <ClipboardList className="w-4 h-4" />, badgeCount: stats.pendingRequests },
     { id: 'complaints', label: 'بوابة الشكاوى', icon: <MessageSquareWarning className="w-4 h-4" />, badgeCount: stats.openComplaints },
-    { id: 'announcements', label: 'الإعلانات الموجهة', icon: <Megaphone className="w-4 h-4" /> }
+    { id: 'announcements', label: 'الإعلانات الموجهة', icon: <Megaphone className="w-4 h-4" /> },
+    { id: 'reports', label: 'التقارير', icon: <FileText className="w-4 h-4" /> }
   ];
 
   return (
@@ -132,6 +135,7 @@ export function AdminDashboard() {
           <AdminComplaintsTab onChanged={() => void loadSummary()} />
         )}
         {activeTab === 'announcements' && <AdminAnnouncementsTab />}
+        {activeTab === 'reports' && <AdminReportsTab />}
       </div>
     </DashboardLayout>
   );

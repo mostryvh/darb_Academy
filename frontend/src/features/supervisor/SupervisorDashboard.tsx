@@ -1,6 +1,8 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
+  CheckCheck,
   ClipboardCheck,
   ExternalLink,
   FileText,
@@ -20,6 +22,7 @@ import {
 import {
   AnnouncementItem,
   ComplaintItem,
+  ComplaintTargetOption,
   ReportItem,
   ScheduleItem,
   StudentRecord,
@@ -30,19 +33,23 @@ import { StatusBadge } from '../../components/StatusBadge';
 import {
   AUDIENCE_LABELS,
   COMPLAINT_STATUS_LABELS,
+  ROLE_LABELS,
   SESSION_STATUS_LABELS
 } from '../../components/labels';
+import { groupSchedulesByStudent } from '../../components/scheduleUtils';
 import { DashboardLayout, SidebarNavItem } from '../../layouts/DashboardLayout';
 
 type SupervisorTab = 'teachers' | 'schedules' | 'reports' | 'complaints' | 'announcements';
 
 export function SupervisorDashboard() {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<SupervisorTab>('teachers');
   const [teachers, setTeachers] = useState<UserSummary[]>([]);
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [complaints, setComplaints] = useState<ComplaintItem[]>([]);
+  const [complaintTargets, setComplaintTargets] = useState<ComplaintTargetOption[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -65,12 +72,13 @@ export function SupervisorDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const [teaRes, stuRes, schRes, repRes, compRes, annRes] = await Promise.all([
+      const [teaRes, stuRes, schRes, repRes, compRes, targetsRes, annRes] = await Promise.all([
         usersApi.list({ role: 'Teacher', limit: 100 }),
         studentsApi.list(),
         schedulesApi.listSchedules(),
         reportsApi.list(),
         complaintsApi.list(),
+        complaintsApi.listTargets(),
         announcementsApi.list()
       ]);
       setTeachers(teaRes.data.users);
@@ -78,6 +86,7 @@ export function SupervisorDashboard() {
       setSchedules(schRes.data.schedules);
       setReports(repRes.data.reports);
       setComplaints(compRes.data.complaints);
+      setComplaintTargets(targetsRes.data.targets);
       setAnnouncements(annRes.data.announcements);
     } catch (err) {
       setError(extractApiErrorMessage(err));
@@ -127,9 +136,24 @@ export function SupervisorDashboard() {
     }
   };
 
+  const handleApprovePending = async (ids: number[]) => {
+    if (ids.length === 0) return;
+    setError(null);
+    try {
+      await schedulesApi.approveBatchSchedules(ids, 'Approved');
+      setFeedback(`تم اعتماد ${ids.length} موعداً بنجاح.`);
+      await loadData();
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    }
+  };
+
+  const studentScheduleSummaries = groupSchedulesByStudent(schedules);
+  const pendingCount = schedules.filter((s) => s.approval_status === 'Pending').length;
+
   const navItems: SidebarNavItem[] = [
     { id: 'teachers', label: 'المعلمات المسندات', icon: <Users className="w-4 h-4" /> },
-    { id: 'schedules', label: 'متابعة الجداول', icon: <Calendar className="w-4 h-4" /> },
+    { id: 'schedules', label: 'متابعة الجداول', icon: <Calendar className="w-4 h-4" />, badgeCount: pendingCount },
     { id: 'reports', label: 'التقارير والتقييمات', icon: <FileText className="w-4 h-4" /> },
     { id: 'complaints', label: 'الشكاوى', icon: <MessageSquareWarning className="w-4 h-4" /> },
     { id: 'announcements', label: 'الإعلانات', icon: <Megaphone className="w-4 h-4" /> }
@@ -240,28 +264,77 @@ export function SupervisorDashboard() {
 
         {activeTab === 'schedules' && (
           <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] overflow-x-auto">
-            <table className="w-full text-right text-sm">
+            <table className="w-full min-w-[640px] text-right text-sm">
               <thead className="bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs">
                 <tr>
-                  <th className="py-3 px-4">المعلمة</th>
                   <th className="py-3 px-4">الطالب</th>
-                  <th className="py-3 px-4">التاريخ والوقت</th>
-                  <th className="py-3 px-4">الحالة</th>
+                  <th className="py-3 px-4">المعلمة</th>
+                  <th className="py-3 px-4">ملخص الحصص</th>
+                  <th className="py-3 px-4">أقرب موعد</th>
+                  <th className="py-3 px-4">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-border dark:divide-dark-border">
-                {schedules.map((s) => (
-                  <tr key={s.id}>
-                    <td className="py-2.5 px-4 font-bold">{s.teacher_name}</td>
-                    <td className="py-2.5 px-4">{s.student_name}</td>
-                    <td className="py-2.5 px-4 text-xs">
-                      {s.session_date} — {s.start_time.slice(0, 5)}
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <StatusBadge label={SESSION_STATUS_LABELS[s.status]} statusKey={s.status} />
+                {studentScheduleSummaries.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-light-secondary dark:text-dark-secondary">
+                      لا توجد جداول متاحة حالياً.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  studentScheduleSummaries.map((item) => (
+                    <tr key={item.student_id}>
+                      <td className="py-3 px-4 font-extrabold">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/supervisor/students/${item.student_id}`)}
+                          className="text-brand-emerald dark:text-brand-gold hover:underline"
+                        >
+                          {item.student_name}
+                        </button>
+                      </td>
+                      <td className="py-3 px-4 text-xs">{item.teacher_name}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-wrap gap-1.5 text-xs">
+                          <StatusBadge label={`الإجمالي: ${item.total_count}`} variant="neutral" />
+                          <StatusBadge label={`مكتمل: ${item.completed_count}`} variant="approved" />
+                          {item.pending_approval_count > 0 && (
+                            <StatusBadge
+                              label={`معلق: ${item.pending_approval_count}`}
+                              variant="pending"
+                            />
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-xs">
+                        {item.next_session_date
+                          ? `${item.next_session_date} — ${item.next_session_time}`
+                          : '—'}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/supervisor/students/${item.student_id}`)}
+                            className="px-2.5 py-1 rounded-[8px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-bold"
+                          >
+                            عرض الجدول
+                          </button>
+                          {item.pending_approval_count > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => void handleApprovePending(item.pending_ids)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-brand-emerald text-white text-xs font-bold"
+                            >
+                              <CheckCheck className="w-3.5 h-3.5" />
+                              <span>اعتماد</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -314,15 +387,12 @@ export function SupervisorDashboard() {
                   onChange={(e) => setCompTargetId(e.target.value)}
                   className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
                 >
-                  <option value="">اختر معلمة أو طالباً...</option>
-                  {teachers.map((t) => (
+                  <option value="">اختر الطرف المعني...</option>
+                  {complaintTargets.map((t) => (
                     <option key={t.id} value={t.id}>
-                      معلمة: {t.full_name}
-                    </option>
-                  ))}
-                  {students.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      طالب: {st.full_name}
+                      {t.role === 'SuperAdmin'
+                        ? 'الإدارة العامة'
+                        : `${t.full_name} (${ROLE_LABELS[t.role]})`}
                     </option>
                   ))}
                 </select>

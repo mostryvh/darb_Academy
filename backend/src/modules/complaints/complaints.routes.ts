@@ -8,6 +8,7 @@ const router = Router();
 
 router.use(authenticateJWT, requireApproved);
 
+router.get('/targets', complaintsController.listComplaintTargets);
 router.get('/', complaintsController.listComplaints);
 router.post('/', complaintsController.createComplaint);
 

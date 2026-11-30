@@ -52,6 +52,15 @@ export function DashboardLayout({
     };
   }, []);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
   const sidebarContent = (
     <div className="flex flex-col h-full bg-brand-emerald dark:bg-dark-sidebar text-white">
       <div className="p-5 border-b border-white/10 flex items-center justify-between">
@@ -125,19 +134,22 @@ export function DashboardLayout({
   );
 
   return (
-    <div className="min-h-screen bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text flex">
+    <div className="min-h-screen bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-[264px] shrink-0 border-l border-light-border dark:border-dark-border">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
-      {/* Mobile Sidebar Drawer */}
+      {/* Mobile & Tablet Collapsible Sidebar Drawer */}
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-40 lg:hidden flex bg-black/50"
           onClick={() => setMobileMenuOpen(false)}
         >
-          <aside className="w-[264px] h-full" onClick={(e) => e.stopPropagation()}>
+          <aside
+            className="w-[264px] max-w-[85vw] h-full shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             {sidebarContent}
           </aside>
         </div>
@@ -145,26 +157,26 @@ export function DashboardLayout({
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-[68px] bg-light-surface dark:bg-dark-surface border-b border-light-border dark:border-dark-border px-4 lg:px-6 flex items-center justify-between gap-4 sticky top-0 z-20">
-          <div className="flex items-center gap-3">
+        <header className="h-[64px] sm:h-[68px] bg-light-surface dark:bg-dark-surface border-b border-light-border dark:border-dark-border px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-20">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle"
+              className="lg:hidden p-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle shrink-0"
               aria-label="فتح القائمة"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h1 className="text-base lg:text-lg font-extrabold text-brand-emerald dark:text-dark-text truncate">
+            <h1 className="text-sm sm:text-base lg:text-lg font-extrabold text-brand-emerald dark:text-dark-text truncate">
               {title}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="relative p-2.5 rounded-[10px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle hover:border-brand-gold transition-colors duration-150"
+              className="relative p-2 sm:p-2.5 rounded-[10px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle hover:border-brand-gold transition-colors duration-150"
               aria-label="الإشعارات"
             >
               <Bell className="w-4 h-4" />
@@ -178,7 +190,7 @@ export function DashboardLayout({
             <button
               type="button"
               onClick={toggleTheme}
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs sm:text-sm font-semibold hover:border-brand-gold transition-colors duration-150"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs sm:text-sm font-semibold hover:border-brand-gold transition-colors duration-150"
               aria-label="تبديل المظهر"
             >
               {isDark ? (
@@ -191,7 +203,7 @@ export function DashboardLayout({
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 animate-fade-slide">{children}</main>
+        <main className="flex-1 p-3 sm:p-4 lg:p-6 min-w-0 animate-fade-slide">{children}</main>
       </div>
 
       <NotificationDrawer

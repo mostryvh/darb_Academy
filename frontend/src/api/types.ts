@@ -8,6 +8,7 @@ export type ComplaintStatus = 'Open' | 'Replied' | 'Closed';
 export type AudienceType = 'All' | 'Students' | 'Teachers' | 'Supervisors';
 export type ReportType = 'Student_Progress' | 'Teacher_Eval';
 export type SessionMode = 'Individual' | 'Group';
+export type ScheduleApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export interface ApiResponse<T> {
   success: boolean;
@@ -67,6 +68,11 @@ export interface ScheduleItem {
   session_date: string;
   start_time: string;
   status: SessionStatus;
+  approval_status: ScheduleApprovalStatus;
+  approved_by: string | null;
+  approved_at: string | null;
+  student_confirmed: boolean;
+  student_confirmed_at: string | null;
   notes: string | null;
   created_at: string;
 }
@@ -89,6 +95,57 @@ export interface StudentRecord {
   current_level: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface StudentCircleGroup {
+  circle_system_id: number | null;
+  circle_system_name: string;
+  sessions_per_month: number;
+  students: StudentRecord[];
+}
+
+export interface StudentDashboardSummary {
+  student: StudentRecord;
+  period: { month: number; year: number };
+  active_periods?: Array<{ month: number; year: number; count: number }>;
+  schedule_stats: {
+    scheduled: number;
+    completed: number;
+    absent: number;
+    cancelled: number;
+    target_sessions_per_month: number;
+    completion_percentage: number;
+  };
+  progress_stats: {
+    total_attendance: number;
+    total_absence: number;
+    latest_memorized_amount: string | null;
+    latest_recited_amount: string | null;
+    reports_count: number;
+  };
+  recent_reports: Array<{
+    id: number;
+    author_name: string;
+    attendance_count: number;
+    absence_count: number;
+    memorized_amount: string | null;
+    recited_amount: string | null;
+    notes: string | null;
+    created_at: string;
+  }>;
+}
+
+export interface StudentDirectoryEntry {
+  id: string;
+  full_name: string;
+  circle_system_name: string | null;
+  is_assigned_to_me: boolean;
+}
+
+export interface ComplaintTargetOption {
+  id: string;
+  full_name: string;
+  role: UserRole;
 }
 
 export interface ReportItem {
@@ -129,7 +186,7 @@ export interface ComplaintItem {
   complainant_name: string;
   target_user_id: string;
   target_user_name: string;
-  target_role: 'Student' | 'Teacher' | 'Supervisor';
+  target_role: UserRole;
   message: string;
   edited_message?: string | null;
   is_forwarded_to_target: boolean;

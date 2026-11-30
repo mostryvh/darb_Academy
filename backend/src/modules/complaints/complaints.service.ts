@@ -3,7 +3,7 @@ import { sendAdminAlertEmail } from '../../config/mailer';
 import { AuthenticatedUser, UserRole } from '../../middlewares/authenticateJWT';
 import { writeAuditLog } from '../../middlewares/auditLogger';
 import { AppError } from '../../middlewares/errorHandler';
-import { dispatchNotification } from '../notifications/notifications.service';
+import { dispatchBulkNotifications, dispatchNotification } from '../notifications/notifications.service';
 import {
   CreateComplaintInput,
   ForwardComplaintInput,
@@ -11,7 +11,7 @@ import {
   ReplyComplaintInput
 } from './complaints.validation';
 
-export type ComplaintTargetRole = 'Student' | 'Teacher' | 'Supervisor';
+export type ComplaintTargetRole = 'SuperAdmin' | 'Student' | 'Teacher' | 'Supervisor';
 export type ComplaintStatus = 'Open' | 'Replied' | 'Closed';
 
 export interface ComplaintViewRow {
@@ -79,6 +79,77 @@ const COMPLAINT_NON_ADMIN_SELECT = `
   INNER JOIN users targ ON targ.id = c.target_user_id
 `;
 
+export async function listComplaintTargets(
+  actor: AuthenticatedUser
+): Promise<Array<{ id: string; full_name: string; role: ComplaintTargetRole }>> {
+  if (actor.role === 'SuperAdmin') {
+    const res = await query<{ id: string; full_name: string; role: ComplaintTargetRole }>(
+      `SELECT id, full_name, role
+       FROM users
+       WHERE status = 'Approved' AND role IN ('Student', 'Teacher', 'Supervisor')
+       ORDER BY role ASC, full_name ASC`
+    );
+    return res.rows;
+  }
+
+  if (actor.role === 'Student') {
+    const res = await query<{ id: string; full_name: string; role: ComplaintTargetRole }>(
+      `SELECT DISTINCT u.id, u.full_name, u.role
+       FROM users u
+       WHERE u.status = 'Approved'
+         AND (
+           u.role = 'SuperAdmin'
+           OR u.id IN (SELECT teacher_id FROM student_profiles WHERE user_id = $1 AND teacher_id IS NOT NULL)
+           OR u.id IN (
+             SELECT st.supervisor_id
+             FROM supervisor_teachers st
+             INNER JOIN student_profiles sp ON sp.teacher_id = st.teacher_id
+             WHERE sp.user_id = $1
+           )
+         )
+       ORDER BY u.role ASC, u.full_name ASC`,
+      [actor.id]
+    );
+    return res.rows;
+  }
+
+  if (actor.role === 'Teacher') {
+    const res = await query<{ id: string; full_name: string; role: ComplaintTargetRole }>(
+      `SELECT DISTINCT u.id, u.full_name, u.role
+       FROM users u
+       WHERE u.status = 'Approved'
+         AND (
+           u.role = 'SuperAdmin'
+           OR u.id IN (SELECT user_id FROM student_profiles WHERE teacher_id = $1)
+           OR u.id IN (SELECT supervisor_id FROM supervisor_teachers WHERE teacher_id = $1)
+         )
+       ORDER BY u.role ASC, u.full_name ASC`,
+      [actor.id]
+    );
+    return res.rows;
+  }
+
+  // Supervisor
+  const res = await query<{ id: string; full_name: string; role: ComplaintTargetRole }>(
+    `SELECT DISTINCT u.id, u.full_name, u.role
+     FROM users u
+     WHERE u.status = 'Approved'
+       AND (
+         u.role = 'SuperAdmin'
+         OR u.id IN (SELECT teacher_id FROM supervisor_teachers WHERE supervisor_id = $1)
+         OR u.id IN (
+           SELECT sp.user_id
+           FROM student_profiles sp
+           INNER JOIN supervisor_teachers st ON st.teacher_id = sp.teacher_id
+           WHERE st.supervisor_id = $1
+         )
+       )
+     ORDER BY u.role ASC, u.full_name ASC`,
+    [actor.id]
+  );
+  return res.rows;
+}
+
 export async function listComplaints(
   actor: AuthenticatedUser,
   filters: ListComplaintsQuery
@@ -139,29 +210,43 @@ export async function createComplaint(
   actor: AuthenticatedUser,
   input: CreateComplaintInput
 ): Promise<ComplaintViewRow> {
-  if (input.target_user_id === actor.id) {
-    throw new AppError(400, 'لا يمكنك تقديم شكوى ضد نفسك.');
+  let target: { id: string; full_name: string; role: UserRole };
+
+  if (!input.target_user_id) {
+    const adminRes = await query<{ id: string; full_name: string; role: UserRole }>(
+      `SELECT id, full_name, role
+       FROM users
+       WHERE role = 'SuperAdmin' AND status = 'Approved'
+       ORDER BY created_at ASC
+       LIMIT 1`
+    );
+    if (adminRes.rows.length === 0) {
+      throw new AppError(404, 'لا يوجد حساب إدارة متاح لاستلام الشكوى حالياً.');
+    }
+    target = adminRes.rows[0];
+  } else {
+    if (input.target_user_id === actor.id) {
+      throw new AppError(400, 'لا يمكنك تقديم شكوى ضد نفسك.');
+    }
+
+    const targetRes = await query<{ id: string; full_name: string; role: UserRole }>(
+      `SELECT id, full_name, role FROM users WHERE id = $1 LIMIT 1`,
+      [input.target_user_id]
+    );
+
+    if (targetRes.rows.length === 0) {
+      throw new AppError(404, 'المستخدم المستهدف غير موجود.');
+    }
+    target = targetRes.rows[0];
   }
 
-  const targetRes = await query<{ id: string; full_name: string; role: UserRole }>(
-    `SELECT id, full_name, role FROM users WHERE id = $1 LIMIT 1`,
-    [input.target_user_id]
-  );
-
-  if (targetRes.rows.length === 0) {
-    throw new AppError(404, 'المستخدم المستهدف غير موجود.');
-  }
-
-  const target = targetRes.rows[0];
-  if (target.role === 'SuperAdmin') {
-    throw new AppError(400, 'يمكن توجيه الشكاوى نحو الطالب أو المعلمة أو المشرفة فقط.');
-  }
+  const isToAdmin = target.role === 'SuperAdmin';
 
   const inserted = await query<{ id: number }>(
-    `INSERT INTO complaints (complainant_id, target_user_id, target_role, message)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO complaints (complainant_id, target_user_id, target_role, message, is_forwarded_to_target)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING id`,
-    [actor.id, target.id, target.role, input.message]
+    [actor.id, target.id, target.role, input.message, isToAdmin]
   );
 
   const complaintId = inserted.rows[0].id;
@@ -177,8 +262,22 @@ export async function createComplaint(
     }
   });
 
+  const adminsRes = await query<{ id: string }>(
+    `SELECT id FROM users WHERE role = 'SuperAdmin' AND status = 'Approved' AND id <> $1`,
+    [actor.id]
+  );
+  await dispatchBulkNotifications(
+    adminsRes.rows.map((a) => a.id),
+    {
+      title: `شكوى جديدة من ${actor.fullName}`,
+      body: input.message.slice(0, 140),
+      type: 'Complaint_New',
+      referenceId: complaintId
+    }
+  );
+
   await sendAdminAlertEmail(
-    `شكوى جديدة ضد (${target.role}) - ${target.full_name}`,
+    `شكوى جديدة (${target.role}) - ${target.full_name}`,
     `<p>قدم <strong>${actor.fullName}</strong> شكوى جديدة موجهة إلى <strong>${target.full_name}</strong> (${target.role}).</p><p>${input.message}</p>`,
     `شكوى جديدة من ${actor.fullName} ضد ${target.full_name} (${target.role}): ${input.message}`
   );

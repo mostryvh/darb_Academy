@@ -7,15 +7,20 @@ import {
   CircleSystem,
   ComplaintItem,
   ComplaintStatus,
+  ComplaintTargetOption,
   GenderType,
   NotificationItem,
   ReportItem,
   ReportType,
   RequestStatus,
   RequestType,
+  ScheduleApprovalStatus,
   ScheduleItem,
   SessionMode,
   SessionStatus,
+  StudentCircleGroup,
+  StudentDashboardSummary,
+  StudentDirectoryEntry,
   StudentRecord,
   TeacherRequestItem,
   UserDetails,
@@ -229,10 +234,37 @@ export const schedulesApi = {
     month?: number;
     year?: number;
     status?: SessionStatus;
+    approval_status?: ScheduleApprovalStatus;
   }) => {
     const res = await apiClient.get<ApiResponse<{ schedules: ScheduleItem[] }>>('/schedules', {
       params
     });
+    return res.data;
+  },
+
+  approveSchedule: async (scheduleId: number, approval_status: 'Approved' | 'Rejected') => {
+    const res = await apiClient.patch<ApiResponse<{ schedule: ScheduleItem }>>(
+      `/schedules/${scheduleId}/approval`,
+      { approval_status }
+    );
+    return res.data;
+  },
+
+  approveBatchSchedules: async (
+    schedule_ids: number[],
+    approval_status: 'Approved' | 'Rejected'
+  ) => {
+    const res = await apiClient.patch<ApiResponse<{ schedules: ScheduleItem[] }>>(
+      '/schedules/approval-batch',
+      { schedule_ids, approval_status }
+    );
+    return res.data;
+  },
+
+  confirmByStudent: async (scheduleId: number) => {
+    const res = await apiClient.patch<ApiResponse<{ schedule: ScheduleItem }>>(
+      `/schedules/${scheduleId}/confirm`
+    );
     return res.data;
   },
 
@@ -279,9 +311,23 @@ export const studentsApi = {
     circle_system_id?: number;
     search?: string;
   }) => {
-    const res = await apiClient.get<ApiResponse<{ students: StudentRecord[] }>>('/students', {
+    const res = await apiClient.get<
+      ApiResponse<{ students: StudentRecord[]; grouped?: StudentCircleGroup[] }>
+    >('/students', { params });
+    return res.data;
+  },
+
+  getDashboard: async (params?: { student_id?: string; month?: number; year?: number }) => {
+    const res = await apiClient.get<ApiResponse<StudentDashboardSummary>>('/students/dashboard', {
       params
     });
+    return res.data;
+  },
+
+  getById: async (studentId: string) => {
+    const res = await apiClient.get<ApiResponse<StudentDashboardSummary>>(
+      `/students/${studentId}`
+    );
     return res.data;
   },
 
@@ -310,7 +356,7 @@ export const studentsApi = {
 };
 
 export const reportsApi = {
-  list: async (params?: { type?: ReportType; target_user_id?: string }) => {
+  list: async (params?: { type?: ReportType; target_user_id?: string; author_id?: string }) => {
     const res = await apiClient.get<ApiResponse<{ reports: ReportItem[] }>>('/reports', {
       params
     });
@@ -328,14 +374,47 @@ export const reportsApi = {
   }) => {
     const res = await apiClient.post<ApiResponse<{ report: ReportItem }>>('/reports', payload);
     return res.data;
+  },
+
+  update: async (
+    id: number,
+    payload: {
+      attendance_count?: number;
+      absence_count?: number;
+      memorized_amount?: string | null;
+      recited_amount?: string | null;
+      notes?: string | null;
+    }
+  ) => {
+    const res = await apiClient.put<ApiResponse<{ report: ReportItem }>>(`/reports/${id}`, payload);
+    return res.data;
   }
 };
 
 export const requestsApi = {
+  listStudentsDirectory: async () => {
+    const res = await apiClient.get<ApiResponse<{ students: StudentDirectoryEntry[] }>>(
+      '/requests/students-directory'
+    );
+    return res.data;
+  },
+
   list: async (params?: { status?: RequestStatus; request_type?: RequestType }) => {
     const res = await apiClient.get<ApiResponse<{ requests: TeacherRequestItem[] }>>('/requests', {
       params
     });
+    return res.data;
+  },
+
+  create: async (payload: {
+    student_id: string;
+    request_type: RequestType;
+    reason: string;
+  }) => {
+    const res = await apiClient.post<ApiResponse<{ request: TeacherRequestItem }>>(
+      '/requests',
+      payload
+    );
     return res.data;
   },
 
@@ -349,8 +428,15 @@ export const requestsApi = {
 };
 
 export const complaintsApi = {
+  listTargets: async () => {
+    const res = await apiClient.get<ApiResponse<{ targets: ComplaintTargetOption[] }>>(
+      '/complaints/targets'
+    );
+    return res.data;
+  },
+
   list: async (params?: {
-    target_role?: 'Student' | 'Teacher' | 'Supervisor';
+    target_role?: UserRole;
     status?: ComplaintStatus;
   }) => {
     const res = await apiClient.get<ApiResponse<{ complaints: ComplaintItem[] }>>('/complaints', {
@@ -359,7 +445,7 @@ export const complaintsApi = {
     return res.data;
   },
 
-  create: async (payload: { target_user_id: string; message: string }) => {
+  create: async (payload: { target_user_id?: string; message: string }) => {
     const res = await apiClient.post<ApiResponse<{ complaint: ComplaintItem }>>(
       '/complaints',
       payload

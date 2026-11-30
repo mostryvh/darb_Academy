@@ -83,8 +83,8 @@ export function RegisterPage() {
         </button>
       </div>
 
-      <div className="flex-1 flex items-center justify-center p-4 pb-10">
-        <div className="w-full max-w-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[16px] p-7 animate-fade-slide">
+      <div className="flex-1 flex items-center justify-center p-3 sm:p-4 pb-10">
+        <div className="w-full max-w-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[16px] p-5 sm:p-7 animate-fade-slide">
           <div className="text-center mb-5">
             <div className="mx-auto mb-3 w-16 h-16 rounded-[12px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border p-1.5 flex items-center justify-center">
               <img src="/logo.png" alt="شعار أكاديمية درب القرآن" className="w-full h-full object-contain" />

@@ -1,7 +1,12 @@
 import { getClient, query } from '../../config/db';
+import { sendAdminAlertEmail } from '../../config/mailer';
 import { AuthenticatedUser } from '../../middlewares/authenticateJWT';
 import { writeAuditLog } from '../../middlewares/auditLogger';
 import { AppError } from '../../middlewares/errorHandler';
+import {
+  dispatchBulkNotifications,
+  dispatchNotification
+} from '../notifications/notifications.service';
 import {
   CreateCircleSystemInput,
   CreateScheduleInput,
@@ -11,6 +16,7 @@ import {
 } from './schedules.validation';
 
 export type SessionStatus = 'Scheduled' | 'Completed' | 'Absent' | 'Cancelled';
+export type ScheduleApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
 export type SessionMode = 'Individual' | 'Group';
 
 export interface CircleSystemRow {
@@ -34,6 +40,11 @@ export interface ScheduleViewRow {
   session_date: string;
   start_time: string;
   status: SessionStatus;
+  approval_status: ScheduleApprovalStatus;
+  approved_by: string | null;
+  approved_at: Date | null;
+  student_confirmed: boolean;
+  student_confirmed_at: Date | null;
   notes: string | null;
   created_at: Date;
 }
@@ -49,6 +60,11 @@ const SCHEDULE_SELECT = `
          TO_CHAR(s.session_date, 'YYYY-MM-DD') AS session_date,
          s.start_time::text AS start_time,
          s.status,
+         s.approval_status,
+         s.approved_by,
+         s.approved_at,
+         s.student_confirmed,
+         s.student_confirmed_at,
          s.notes,
          s.created_at
   FROM schedules s
@@ -185,6 +201,7 @@ export async function listSchedules(
   if (actor.role === 'Student') {
     params.push(actor.id);
     conditions.push(`s.student_id = $${params.length}`);
+    conditions.push(`s.approval_status = 'Approved'`);
   } else if (actor.role === 'Teacher') {
     params.push(actor.id);
     conditions.push(`s.teacher_id = $${params.length}`);
@@ -220,6 +237,11 @@ export async function listSchedules(
   if (filters.status) {
     params.push(filters.status);
     conditions.push(`s.status = $${params.length}`);
+  }
+
+  if (filters.approval_status && actor.role !== 'Student') {
+    params.push(filters.approval_status);
+    conditions.push(`s.approval_status = $${params.length}`);
   }
 
   if (filters.month) {
@@ -259,8 +281,10 @@ export async function getScheduleById(
 
   const schedule = result.rows[0];
 
-  if (actor.role === 'Student' && schedule.student_id !== actor.id) {
-    throw new AppError(403, 'ليس لديك صلاحية للوصول إلى هذا الموعد.');
+  if (actor.role === 'Student') {
+    if (schedule.student_id !== actor.id || schedule.approval_status !== 'Approved') {
+      throw new AppError(403, 'ليس لديك صلاحية للوصول إلى هذا الموعد.');
+    }
   }
 
   if (actor.role === 'Teacher' && schedule.teacher_id !== actor.id) {
@@ -364,6 +388,11 @@ export async function createSchedule(
         )
       : [baseDate];
 
+  const isTeacherRequest = actor.role === 'Teacher';
+  const initialApprovalStatus: ScheduleApprovalStatus = isTeacherRequest ? 'Pending' : 'Approved';
+  const approvedBy = isTeacherRequest ? null : actor.id;
+  const approvedAt = isTeacherRequest ? null : new Date();
+
   const client = await getClient();
   const insertedIds: number[] = [];
 
@@ -373,10 +402,22 @@ export async function createSchedule(
     for (const pair of studentTeacherPairs) {
       for (const dateStr of sessionDates) {
         const inserted = await client.query<{ id: number }>(
-          `INSERT INTO schedules (student_id, teacher_id, session_date, start_time, notes)
-           VALUES ($1, $2, $3::date, $4::time, $5)
+          `INSERT INTO schedules (
+             student_id, teacher_id, session_date, start_time,
+             approval_status, approved_by, approved_at, notes
+           )
+           VALUES ($1, $2, $3::date, $4::time, $5, $6, $7, $8)
            RETURNING id`,
-          [pair.studentId, pair.teacherId, dateStr, input.start_time, input.notes ?? null]
+          [
+            pair.studentId,
+            pair.teacherId,
+            dateStr,
+            input.start_time,
+            initialApprovalStatus,
+            approvedBy,
+            approvedAt,
+            input.notes ?? null
+          ]
         );
         insertedIds.push(inserted.rows[0].id);
       }
@@ -390,6 +431,7 @@ export async function createSchedule(
         targetId: String(insertedIds[0]),
         details: {
           mode: input.mode,
+          approval_status: initialApprovalStatus,
           created_count: insertedIds.length,
           student_ids: targetStudentIds,
           dates: sessionDates,
@@ -407,6 +449,39 @@ export async function createSchedule(
     client.release();
   }
 
+  if (isTeacherRequest) {
+    const reviewersRes = await query<{ id: string }>(
+      `SELECT DISTINCT id FROM users
+       WHERE status = 'Approved'
+         AND (
+           role = 'SuperAdmin'
+           OR id IN (SELECT supervisor_id FROM supervisor_teachers WHERE teacher_id = $1)
+         )`,
+      [actor.id]
+    );
+    await dispatchBulkNotifications(
+      reviewersRes.rows.map((r) => r.id),
+      {
+        title: 'طلب اعتماد جدول حصص جديد',
+        body: `أضافت المعلمة ${actor.fullName} عدد (${insertedIds.length}) موعداً بانتظار موافقة الإدارة.`,
+        type: 'Schedule_Pending',
+        referenceId: insertedIds[0]
+      }
+    );
+    await sendAdminAlertEmail(
+      `مواعيد جديدة بانتظار الاعتماد - ${actor.fullName}`,
+      `<p>أضافت المعلمة <strong>${actor.fullName}</strong> عدد <strong>${insertedIds.length}</strong> موعداً جديداً وبانتظار مراجعة واعتماد الإدارة.</p>`,
+      `أضافت المعلمة ${actor.fullName} عدد ${insertedIds.length} موعداً جديداً وبانتظار اعتماد الإدارة.`
+    );
+  } else {
+    await dispatchBulkNotifications(targetStudentIds, {
+      title: 'تمت إضافة جدول حصص جديد',
+      body: `تمت إضافة (${sessionDates.length}) موعداً معتمداً إلى جدولك بدءاً من ${sessionDates[0]}.`,
+      type: 'Schedule_Approved',
+      referenceId: insertedIds[0]
+    });
+  }
+
   const createdRows = await query<ScheduleViewRow>(
     `${SCHEDULE_SELECT}
      WHERE s.id = ANY($1::int[])
@@ -419,6 +494,157 @@ export async function createSchedule(
     schedules: createdRows.rows,
     created_count: createdRows.rows.length
   };
+}
+
+export async function reviewScheduleApproval(
+  actor: AuthenticatedUser,
+  scheduleIds: number[],
+  approvalStatus: 'Approved' | 'Rejected'
+): Promise<ScheduleViewRow[]> {
+  const uniqueIds = Array.from(new Set(scheduleIds));
+
+  const existingRes = await query<{
+    id: number;
+    student_id: string;
+    teacher_id: string;
+    session_date: string;
+  }>(
+    `SELECT id, student_id, teacher_id, TO_CHAR(session_date, 'YYYY-MM-DD') AS session_date
+     FROM schedules
+     WHERE id = ANY($1::int[])`,
+    [uniqueIds]
+  );
+
+  if (existingRes.rows.length !== uniqueIds.length) {
+    throw new AppError(404, 'أحد المواعيد المحددة غير موجود.');
+  }
+
+  if (actor.role === 'Supervisor') {
+    const teacherIds = Array.from(new Set(existingRes.rows.map((r) => r.teacher_id)));
+    const allowedRes = await query<{ teacher_id: string }>(
+      `SELECT teacher_id FROM supervisor_teachers
+       WHERE supervisor_id = $1 AND teacher_id = ANY($2::uuid[])`,
+      [actor.id, teacherIds]
+    );
+    if (allowedRes.rows.length !== teacherIds.length) {
+      throw new AppError(403, 'لا يمكنك اعتماد مواعيد معلمة غير مسندة إليك.');
+    }
+  }
+
+  await query(
+    `UPDATE schedules
+     SET approval_status = $1,
+         approved_by = $2,
+         approved_at = NOW()
+     WHERE id = ANY($3::int[])`,
+    [approvalStatus, actor.id, uniqueIds]
+  );
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'SCHEDULE_APPROVAL_UPDATED',
+    targetTable: 'schedules',
+    targetId: String(uniqueIds[0]),
+    details: {
+      schedule_ids: uniqueIds,
+      approval_status: approvalStatus
+    }
+  });
+
+  const teacherIds = Array.from(new Set(existingRes.rows.map((r) => r.teacher_id)));
+  const studentIds = Array.from(new Set(existingRes.rows.map((r) => r.student_id)));
+
+  await dispatchBulkNotifications(teacherIds, {
+    title: approvalStatus === 'Approved' ? 'تم اعتماد المواعيد' : 'تم رفض المواعيد',
+    body:
+      approvalStatus === 'Approved'
+        ? `تم اعتماد (${uniqueIds.length}) موعداً من جدولك وإتاحته للطلاب.`
+        : `تم رفض (${uniqueIds.length}) موعداً مقترحاً من قبل الإدارة.`,
+    type: 'Schedule_Approval',
+    referenceId: uniqueIds[0]
+  });
+
+  if (approvalStatus === 'Approved') {
+    await dispatchBulkNotifications(studentIds, {
+      title: 'تم اعتماد جدول حصصك',
+      body: `تم اعتماد (${uniqueIds.length}) موعداً جديداً في جدولك الشهري.`,
+      type: 'Schedule_Approved',
+      referenceId: uniqueIds[0]
+    });
+  }
+
+  const updatedRows = await query<ScheduleViewRow>(
+    `${SCHEDULE_SELECT} WHERE s.id = ANY($1::int[]) ORDER BY s.session_date ASC, s.start_time ASC`,
+    [uniqueIds]
+  );
+
+  return updatedRows.rows;
+}
+
+export async function confirmStudentSchedule(
+  actor: AuthenticatedUser,
+  scheduleId: number
+): Promise<ScheduleViewRow> {
+  const existing = await query<{
+    id: number;
+    student_id: string;
+    teacher_id: string;
+    approval_status: ScheduleApprovalStatus;
+    status: SessionStatus;
+    session_date: string;
+    start_time: string;
+  }>(
+    `SELECT id, student_id, teacher_id, approval_status, status,
+            TO_CHAR(session_date, 'YYYY-MM-DD') AS session_date,
+            start_time::text AS start_time
+     FROM schedules
+     WHERE id = $1
+     LIMIT 1`,
+    [scheduleId]
+  );
+
+  if (existing.rows.length === 0) {
+    throw new AppError(404, 'الموعد غير موجود.');
+  }
+
+  const row = existing.rows[0];
+  if (row.student_id !== actor.id) {
+    throw new AppError(403, 'لا يمكنك تأكيد موعد طالب آخر.');
+  }
+
+  if (row.approval_status !== 'Approved') {
+    throw new AppError(400, 'هذا الموعد غير معتمد بعد.');
+  }
+
+  if (row.status !== 'Scheduled') {
+    throw new AppError(400, 'يمكن تأكيد الجاهزية للجلسات المجدولة فقط.');
+  }
+
+  await query(
+    `UPDATE schedules
+     SET student_confirmed = TRUE,
+         student_confirmed_at = NOW()
+     WHERE id = $1`,
+    [scheduleId]
+  );
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'SCHEDULE_STUDENT_CONFIRMED',
+    targetTable: 'schedules',
+    targetId: String(scheduleId),
+    details: { session_date: row.session_date, start_time: row.start_time }
+  });
+
+  await dispatchNotification({
+    userId: row.teacher_id,
+    title: 'تأكيد حضور من الطالب',
+    body: `أكد الطالب ${actor.fullName} جاهزيته لحصة يوم ${row.session_date} الساعة ${row.start_time.slice(0, 5)}.`,
+    type: 'Schedule_Confirmed',
+    referenceId: scheduleId
+  });
+
+  return getScheduleById(actor, scheduleId);
 }
 
 export async function updateSchedule(

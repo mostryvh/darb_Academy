@@ -8,6 +8,25 @@ import {
   reviewRequestSchema
 } from './requests.validation';
 
+export async function listStudentsDirectory(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const students = await requestsService.listStudentsDirectory(req.user);
+    res.status(200).json({
+      success: true,
+      data: { students }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function listRequests(
   req: Request,
   res: Response,

@@ -21,6 +21,7 @@ export interface StudentRecordRow {
   guardian_phone: string;
   circle_system_id: number | null;
   circle_system_name: string | null;
+  session_mode: 'Individual' | 'Group' | null;
   sessions_per_month: number | null;
   teacher_id: string | null;
   teacher_name: string | null;
@@ -56,6 +57,8 @@ export interface StudentDashboardSummary {
     memorized_amount: string | null;
     recited_amount: string | null;
     notes: string | null;
+    is_reviewed: boolean;
+    student_seen_at: Date | null;
     created_at: Date;
   }>;
 }
@@ -72,6 +75,7 @@ const STUDENT_SELECT = `
          sp.guardian_phone,
          sp.circle_system_id,
          cs.name AS circle_system_name,
+         cs.session_mode,
          cs.sessions_per_month,
          sp.teacher_id,
          t.full_name AS teacher_name,
@@ -134,6 +138,7 @@ export async function listStudents(
   grouped?: Array<{
     circle_system_id: number | null;
     circle_system_name: string;
+    session_mode: 'Individual' | 'Group' | null;
     sessions_per_month: number;
     students: StudentRecordRow[];
   }>;
@@ -199,6 +204,7 @@ export async function listStudents(
     {
       circle_system_id: number | null;
       circle_system_name: string;
+      session_mode: 'Individual' | 'Group' | null;
       sessions_per_month: number;
       students: StudentRecordRow[];
     }
@@ -211,6 +217,7 @@ export async function listStudents(
       group = {
         circle_system_id: s.circle_system_id,
         circle_system_name: s.circle_system_name ?? 'غير محدد',
+        session_mode: s.session_mode ?? null,
         sessions_per_month: s.sessions_per_month ?? 0,
         students: []
       };
@@ -307,6 +314,8 @@ export async function getStudentDashboard(
       memorized_amount: string | null;
       recited_amount: string | null;
       notes: string | null;
+      is_reviewed: boolean;
+      student_seen_at: Date | null;
       created_at: Date;
     }>(
       `SELECT r.id,
@@ -316,6 +325,8 @@ export async function getStudentDashboard(
               r.memorized_amount,
               r.recited_amount,
               r.notes,
+              r.is_reviewed,
+              r.student_seen_at,
               r.created_at
        FROM reports r
        INNER JOIN users a ON a.id = r.author_id

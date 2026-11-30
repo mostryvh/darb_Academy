@@ -1,24 +1,28 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BookOpenCheck,
   Calendar,
   CalendarPlus,
+  Check,
+  CreditCard,
   Edit3,
-  ExternalLink,
   Eye,
   FilePlus2,
   FileText,
   Megaphone,
   MessageSquareWarning,
+  RefreshCw,
   Send,
   UserPlus,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import {
   announcementsApi,
   complaintsApi,
+  paymentsApi,
   reportsApi,
   requestsApi,
   schedulesApi,
@@ -26,31 +30,58 @@ import {
 } from '../../api/endpoints';
 import {
   AnnouncementItem,
+  CircleSystem,
   ComplaintItem,
   ComplaintTargetOption,
   ReportItem,
   RequestType,
   ScheduleItem,
+  SessionMode,
   SessionStatus,
   StudentCircleGroup,
   StudentDirectoryEntry,
   StudentRecord,
   TeacherRequestItem
 } from '../../api/types';
+import {
+  AttachmentPreviewLink,
+  AttachmentPreviewModal,
+  PreviewAttachmentData
+} from '../../components/AttachmentPreviewModal';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import {
   AUDIENCE_LABELS,
   COMPLAINT_STATUS_LABELS,
+  formatArabicMonth,
   REQUEST_STATUS_LABELS,
   REQUEST_TYPE_LABELS,
-  ROLE_LABELS
+  ROLE_LABELS,
+  SESSION_MODE_LABELS
 } from '../../components/labels';
 import { groupSchedulesByStudent } from '../../components/scheduleUtils';
 import { DashboardLayout, SidebarNavItem } from '../../layouts/DashboardLayout';
 import { useAuth } from '../auth/AuthContext';
+import { PaymentsTab } from '../payments/PaymentsTab';
 
-type TeacherTab = 'students' | 'schedules' | 'reports' | 'requests' | 'complaints' | 'announcements';
+type TeacherTab =
+  | 'students'
+  | 'schedules'
+  | 'reports'
+  | 'requests'
+  | 'payments'
+  | 'complaints'
+  | 'announcements';
+
+const VALID_TEACHER_TABS = new Set<TeacherTab>([
+  'students',
+  'schedules',
+  'reports',
+  'requests',
+  'payments',
+  'complaints',
+  'announcements'
+]);
 
 const WEEKDAY_OPTIONS = [
   { value: 6, label: 'السبت' },
@@ -64,11 +95,33 @@ const WEEKDAY_OPTIONS = [
 
 export function TeacherDashboard() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab') as TeacherTab | null;
+  const highlightId = searchParams.get('ref');
+
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<TeacherTab>('students');
+  const [activeTab, setActiveTab] = useState<TeacherTab>(
+    urlTab && VALID_TEACHER_TABS.has(urlTab) ? urlTab : 'students'
+  );
+
+  useEffect(() => {
+    if (urlTab && VALID_TEACHER_TABS.has(urlTab)) {
+      setActiveTab(urlTab);
+    }
+  }, [urlTab]);
+
+  const handleTabChange = (id: string) => {
+    const next = id as TeacherTab;
+    setActiveTab(next);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', next);
+    nextParams.delete('ref');
+    setSearchParams(nextParams, { replace: true });
+  };
 
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [groupedStudents, setGroupedStudents] = useState<StudentCircleGroup[]>([]);
+  const [circleSystems, setCircleSystems] = useState<CircleSystem[]>([]);
   const [studentsDirectory, setStudentsDirectory] = useState<StudentDirectoryEntry[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
@@ -76,10 +129,16 @@ export function TeacherDashboard() {
   const [complaints, setComplaints] = useState<ComplaintItem[]>([]);
   const [complaintTargets, setComplaintTargets] = useState<ComplaintTargetOption[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
+
+  // Smart Circle System Filters (mode & monthly session count)
+  const [circleModeFilter, setCircleModeFilter] = useState<SessionMode | ''>('');
+  const [circleCountFilter, setCircleCountFilter] = useState<number | ''>('');
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<PreviewAttachmentData | null>(null);
 
   // Schedule filters & modal
   const [scheduleStatusFilter, setScheduleStatusFilter] = useState<SessionStatus | ''>('');
@@ -106,9 +165,10 @@ export function TeacherDashboard() {
   const [repRecited, setRepRecited] = useState('');
   const [repNotes, setRepNotes] = useState('');
 
-  // Teacher Add/Remove Request form
+  // Teacher Add/Remove/Change_Circle Request form
   const [reqType, setReqType] = useState<RequestType>('Add_Student');
   const [reqStudentId, setReqStudentId] = useState('');
+  const [reqCircleSystemId, setReqCircleSystemId] = useState<number | ''>('');
   const [reqReason, setReqReason] = useState('');
 
   // Complaint form
@@ -119,20 +179,23 @@ export function TeacherDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const [stuRes, dirRes, schRes, repRes, reqRes, compRes, targetsRes, annRes] =
+      const [stuRes, csRes, dirRes, schRes, repRes, reqRes, compRes, targetsRes, annRes, payRes] =
         await Promise.all([
           studentsApi.list({ groupBy: 'circle_system' }),
+          schedulesApi.listCircleSystems(false),
           requestsApi.listStudentsDirectory(),
           schedulesApi.listSchedules(),
           reportsApi.list(),
           requestsApi.list(),
           complaintsApi.list(),
           complaintsApi.listTargets(),
-          announcementsApi.list()
+          announcementsApi.list(),
+          paymentsApi.list()
         ]);
 
       setStudents(stuRes.data.students);
       setGroupedStudents(stuRes.data.grouped ?? []);
+      setCircleSystems(csRes.data.circle_systems);
       setStudentsDirectory(dirRes.data.students);
       setSchedules(schRes.data.schedules);
       setReports(repRes.data.reports);
@@ -140,6 +203,7 @@ export function TeacherDashboard() {
       setComplaints(compRes.data.complaints);
       setComplaintTargets(targetsRes.data.targets);
       setAnnouncements(annRes.data.announcements);
+      setPendingPaymentsCount(payRes.data.counts.pending_count);
     } catch (err) {
       setError(extractApiErrorMessage(err));
     } finally {
@@ -153,9 +217,18 @@ export function TeacherDashboard() {
 
   const openScheduleModalForStudent = (student?: StudentRecord) => {
     setSchMode('single');
-    setSchMultiMode('one');
-    setSchStudentId(student?.id ?? students[0]?.id ?? '');
-    setSchStudentIds([]);
+    if (student?.session_mode === 'Group' && student.circle_system_id) {
+      const groupPeers = students
+        .filter((s) => s.circle_system_id === student.circle_system_id)
+        .map((s) => s.id);
+      setSchMultiMode(groupPeers.length > 1 ? 'multi' : 'one');
+      setSchStudentId(student.id);
+      setSchStudentIds(groupPeers);
+    } else {
+      setSchMultiMode('one');
+      setSchStudentId(student?.id ?? students[0]?.id ?? '');
+      setSchStudentIds([]);
+    }
     setSchTotalSessions(student?.sessions_per_month ?? 8);
     setSchWeekdays([]);
     setSchNotes('');
@@ -184,6 +257,15 @@ export function TeacherDashboard() {
     setReportModalOpen(true);
   };
 
+  const handleOpenCircleChangeForStudent = (student: StudentRecord) => {
+    setReqType('Change_Circle');
+    setReqStudentId(student.id);
+    const firstDifferent = circleSystems.find((cs) => cs.id !== student.circle_system_id);
+    setReqCircleSystemId(firstDifferent?.id ?? '');
+    setReqReason('');
+    handleTabChange('requests');
+  };
+
   const handleSaveSchedule = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
@@ -197,7 +279,7 @@ export function TeacherDashboard() {
         return;
       }
 
-      await schedulesApi.createSchedule({
+      const res = await schedulesApi.createSchedule({
         mode: schMode,
         student_ids: targetIds,
         ...(schMode === 'single'
@@ -214,7 +296,9 @@ export function TeacherDashboard() {
 
       setSchModalOpen(false);
       setFeedback(
-        'تم إرسال المواعيد إلى الإدارة للاعتماد. ستظهر للطلاب فور موافقة الإدارة.'
+        res.data.overflow_count && res.data.overflow_count > 0
+          ? `تم إرسال ${res.data.created_count} موعداً للاعتماد (تم فصل ${res.data.overflow_count} موعداً إضافياً في جدول مستقل لعدم تجاوز الحصة الشهرية).`
+          : 'تم إرسال المواعيد إلى الإدارة للاعتماد. ستظهر للطلاب فور موافقة الإدارة.'
       );
       await loadAll();
     } catch (err) {
@@ -259,6 +343,16 @@ export function TeacherDashboard() {
     }
   };
 
+  const handleMarkEvalReviewed = async (reportId: number) => {
+    setError(null);
+    try {
+      const res = await reportsApi.review(reportId);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? res.data.report : r)));
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    }
+  };
+
   const handleSubmitRequest = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
@@ -267,9 +361,13 @@ export function TeacherDashboard() {
       await requestsApi.create({
         student_id: reqStudentId,
         request_type: reqType,
+        ...(reqType === 'Change_Circle' && reqCircleSystemId
+          ? { requested_circle_system_id: Number(reqCircleSystemId) }
+          : {}),
         reason: reqReason.trim()
       });
       setReqStudentId('');
+      setReqCircleSystemId('');
       setReqReason('');
       setFeedback('تم إرسال الطلب للإدارة بنجاح.');
       await loadAll();
@@ -307,18 +405,74 @@ export function TeacherDashboard() {
     : schedules;
   const studentScheduleSummaries = groupSchedulesByStudent(visibleSchedules);
 
+  const distinctSessionCounts = Array.from(
+    new Set(
+      groupedStudents
+        .map((g) => g.sessions_per_month)
+        .filter((n) => typeof n === 'number' && n > 0)
+    )
+  ).sort((a, b) => a - b);
+
+  const filteredCircleGroups = groupedStudents.filter((g) => {
+    if (circleModeFilter && (g.session_mode ?? 'Individual') !== circleModeFilter) {
+      return false;
+    }
+    if (circleCountFilter !== '' && g.sessions_per_month !== circleCountFilter) {
+      return false;
+    }
+    return true;
+  });
+
   const requestStudentOptions =
     reqType === 'Add_Student'
       ? studentsDirectory.filter((s) => !s.is_assigned_to_me)
       : studentsDirectory.filter((s) => s.is_assigned_to_me);
 
+  const selectedReqStudent = studentsDirectory.find((s) => s.id === reqStudentId);
+
+  const reviewedReportsCount = reports.filter((r) => r.is_reviewed).length;
+  const unreviewedEvalCount = reports.filter(
+    (r) => r.type === 'Teacher_Eval' && r.target_user_id === user?.id && !r.is_reviewed
+  ).length;
+
+  const selectedSingleSchStudent = students.find((s) => s.id === schStudentId);
+
   const navItems: SidebarNavItem[] = [
-    { id: 'students', label: 'طلابي حسب الحلقات', icon: <Users className="w-4 h-4" />, badgeCount: students.length },
-    { id: 'schedules', label: 'جدول الحصص', icon: <Calendar className="w-4 h-4" />, badgeCount: scheduledCount },
-    { id: 'reports', label: 'تقارير الطلاب', icon: <FileText className="w-4 h-4" /> },
-    { id: 'requests', label: 'طلبات إضافة / إزالة', icon: <UserPlus className="w-4 h-4" /> },
-    { id: 'complaints', label: 'الشكاوى المعتمدة', icon: <MessageSquareWarning className="w-4 h-4" /> },
-    { id: 'announcements', label: 'الإعلانات', icon: <Megaphone className="w-4 h-4" />, badgeCount: announcements.length }
+    {
+      id: 'students',
+      label: 'طلابي حسب الحلقات',
+      icon: <Users className="w-4 h-4" />,
+      badgeCount: students.length
+    },
+    {
+      id: 'schedules',
+      label: 'جدول الحصص',
+      icon: <Calendar className="w-4 h-4" />,
+      badgeCount: scheduledCount
+    },
+    {
+      id: 'reports',
+      label: 'تقارير الطلاب',
+      icon: <FileText className="w-4 h-4" />,
+      badgeCount: unreviewedEvalCount > 0 ? unreviewedEvalCount : undefined
+    },
+    {
+      id: 'requests',
+      label: 'الطلبات وتغيير الحلقة',
+      icon: <UserPlus className="w-4 h-4" />
+    },
+    {
+      id: 'payments',
+      label: 'المدفوعات',
+      icon: <CreditCard className="w-4 h-4" />,
+      badgeCount: pendingPaymentsCount
+    },
+    {
+      id: 'complaints',
+      label: 'الشكاوى المعتمدة',
+      icon: <MessageSquareWarning className="w-4 h-4" />
+    },
+    { id: 'announcements', label: 'الإعلانات', icon: <Megaphone className="w-4 h-4" /> }
   ];
 
   return (
@@ -326,157 +480,283 @@ export function TeacherDashboard() {
       title={`لوحة المعلمة — ${user?.full_name ?? ''}`}
       navItems={navItems}
       activeTab={activeTab}
-      onTabChange={(id) => setActiveTab(id as TeacherTab)}
+      onTabChange={handleTabChange}
     >
       <div className="space-y-5">
         {feedback && (
-          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold">
-            {feedback}
+          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold flex items-center justify-between">
+            <span>{feedback}</span>
+            <button type="button" onClick={() => setFeedback(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
         {error && (
-          <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
-            {error}
+          <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold flex items-center justify-between">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
-        {/* KPI Row */}
+        {/* Clickable KPI Row */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+          <button
+            type="button"
+            onClick={() => handleTabChange('students')}
+            className="text-right p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-brand-gold transition-colors"
+          >
             <p className="text-xs text-light-secondary dark:text-dark-secondary">طلابي المسندون</p>
             <p className="text-xl sm:text-2xl font-extrabold text-brand-emerald dark:text-dark-text mt-1">
               {students.length}
             </p>
-          </div>
-          <div className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTabChange('students')}
+            className="text-right p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-brand-gold transition-colors"
+          >
             <p className="text-xs text-light-secondary dark:text-dark-secondary">أنظمة الحلقات</p>
             <p className="text-xl sm:text-2xl font-extrabold text-brand-gold-hover dark:text-brand-gold mt-1">
               {groupedStudents.length}
             </p>
-          </div>
-          <div className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTabChange('schedules')}
+            className="text-right p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-brand-gold transition-colors"
+          >
             <p className="text-xs text-light-secondary dark:text-dark-secondary">جلسات مجدولة</p>
             <p className="text-xl sm:text-2xl font-extrabold text-brand-emerald dark:text-dark-text mt-1">
               {scheduledCount}
             </p>
-          </div>
-          <div className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTabChange('schedules')}
+            className="text-right p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-brand-gold transition-colors"
+          >
             <p className="text-xs text-light-secondary dark:text-dark-secondary">جلسات مكتملة</p>
             <p className="text-xl sm:text-2xl font-extrabold text-status-approved-text dark:text-status-approved-text-dark mt-1">
               {completedSchedulesCount}
             </p>
-          </div>
+          </button>
         </div>
 
-        {/* 1. Students grouped by Circle System */}
+        {/* 1. Students grouped by Smart Circle System (Count + Individual/Group Mode) */}
         {activeTab === 'students' && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-4">
-              <div className="flex items-center gap-2">
-                <BookOpenCheck className="w-5 h-5 text-brand-gold" />
-                <h2 className="text-base font-extrabold">طلابي حسب نظام الحلقات</h2>
+          <div className="space-y-4">
+            <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <BookOpenCheck className="w-5 h-5 text-brand-gold" />
+                  <h2 className="text-base font-extrabold">طلابي حسب نظام الحلقات</h2>
+                </div>
+                <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('requests')}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>الطلبات / تغيير الحلقة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('complaints')}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-brand-gold hover:bg-brand-gold-hover text-brand-emerald text-xs font-bold"
+                  >
+                    <MessageSquareWarning className="w-4 h-4" />
+                    <span>رفع شكوى</span>
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2 w-full sm:w-auto">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('requests')}
-                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
-                >
-                  <UserPlus className="w-4 h-4" />
-                  <span>طلب إضافة / إزالة طالب</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('complaints')}
-                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-brand-gold hover:bg-brand-gold-hover text-brand-emerald text-xs font-bold"
-                >
-                  <MessageSquareWarning className="w-4 h-4" />
-                  <span>رفع شكوى</span>
-                </button>
-              </div>
+
+              {/* Smart filters by Mode (فردي / جماعي) & Sessions/Month */}
+              {groupedStudents.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-light-border dark:border-dark-border text-xs">
+                  <span className="font-bold text-light-secondary dark:text-dark-secondary">
+                    النمط:
+                  </span>
+                  {(
+                    [
+                      { value: '', label: 'الكل' },
+                      { value: 'Individual', label: 'فردي' },
+                      { value: 'Group', label: 'جماعي' }
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.value || 'all'}
+                      type="button"
+                      onClick={() => setCircleModeFilter(m.value)}
+                      className={`px-3 py-1 rounded-full font-bold border transition-colors ${
+                        circleModeFilter === m.value
+                          ? 'bg-brand-emerald text-white border-brand-emerald'
+                          : 'bg-light-subtle dark:bg-dark-subtle border-light-border dark:border-dark-border'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+
+                  {distinctSessionCounts.length > 0 && (
+                    <>
+                      <span className="font-bold text-light-secondary dark:text-dark-secondary mr-2">
+                        الحصص شهرياً:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCircleCountFilter('')}
+                        className={`px-3 py-1 rounded-full font-bold border transition-colors ${
+                          circleCountFilter === ''
+                            ? 'bg-brand-gold text-brand-emerald border-brand-gold'
+                            : 'bg-light-subtle dark:bg-dark-subtle border-light-border dark:border-dark-border'
+                        }`}
+                      >
+                        الكل
+                      </button>
+                      {distinctSessionCounts.map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() => setCircleCountFilter(cnt)}
+                          className={`px-3 py-1 rounded-full font-bold border transition-colors ${
+                            circleCountFilter === cnt
+                              ? 'bg-brand-gold text-brand-emerald border-brand-gold'
+                              : 'bg-light-subtle dark:bg-dark-subtle border-light-border dark:border-dark-border'
+                          }`}
+                        >
+                          {cnt} حصص/شهر
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
             {loading ? (
               <p className="text-sm text-light-secondary dark:text-dark-secondary">جارٍ التحميل...</p>
-            ) : groupedStudents.length === 0 ? (
+            ) : filteredCircleGroups.length === 0 ? (
               <div className="p-8 text-center rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-sm text-light-secondary dark:text-dark-secondary">
-                لا يوجد طلاب مسندون إليكِ حالياً. يمكنك تقديم طلب إضافة طالب من تبويب الطلبات.
+                {students.length === 0
+                  ? 'لا يوجد طلاب مسندون إليكِ حالياً. يمكنك تقديم طلب إضافة طالب من تبويب الطلبات.'
+                  : 'لا توجد أنظمة حلقات مطابقة للتصفية الحالية.'}
               </div>
             ) : (
-              groupedStudents.map((group) => (
-                <section key={String(group.circle_system_id)} className="space-y-3">
-                  <div className="flex items-center justify-between px-3 py-2 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border">
-                    <h3 className="text-sm font-extrabold text-brand-emerald dark:text-brand-gold">
-                      {group.circle_system_name}
-                    </h3>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-brand-emerald text-white">
-                      {group.students.length} طلاب
-                    </span>
-                  </div>
+              filteredCircleGroups.map((group) => {
+                const modeLabel = SESSION_MODE_LABELS[group.session_mode ?? 'Individual'];
+                return (
+                  <section key={String(group.circle_system_id)} className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-extrabold text-brand-emerald dark:text-brand-gold">
+                          {group.circle_system_name}
+                        </h3>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            group.session_mode === 'Group'
+                              ? 'bg-brand-gold text-brand-emerald'
+                              : 'bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border'
+                          }`}
+                        >
+                          {modeLabel}
+                        </span>
+                        {group.sessions_per_month > 0 && (
+                          <span className="text-xs font-bold text-light-secondary dark:text-dark-secondary">
+                            {group.sessions_per_month} حصص شهرياً
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs font-bold text-light-secondary dark:text-dark-secondary">
+                        {group.students.length} طلاب
+                      </span>
+                    </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                    {group.students.map((st) => (
-                      <div
-                        key={st.id}
-                        className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex flex-col justify-between gap-3"
-                      >
-                        <div className="space-y-1">
-                          <div className="flex items-start justify-between gap-2">
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                      {group.students.map((st) => (
+                        <div
+                          key={st.id}
+                          className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex flex-col justify-between gap-3"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/teacher/students/${st.id}`)}
+                                className="text-sm font-extrabold text-brand-emerald dark:text-brand-gold hover:underline text-right"
+                              >
+                                {st.full_name}
+                              </button>
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-light-subtle dark:bg-dark-subtle">
+                                {st.current_level ?? 'مبتدئ'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-light-secondary dark:text-dark-secondary">
+                              النظام: {st.sessions_per_month ?? group.sessions_per_month} حصص/شهر • {modeLabel}
+                            </p>
+                            <p className="text-xs text-light-secondary dark:text-dark-secondary">
+                              هاتف الطالب: {st.phone}
+                            </p>
+                            <p className="text-xs text-light-secondary dark:text-dark-secondary">
+                              هاتف ولي الأمر: {st.guardian_phone}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5 pt-2 border-t border-light-border dark:border-dark-border">
                             <button
                               type="button"
                               onClick={() => navigate(`/teacher/students/${st.id}`)}
-                              className="text-sm font-extrabold text-brand-emerald dark:text-brand-gold hover:underline text-right"
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[9px] border border-brand-emerald/40 dark:border-brand-gold/40 text-xs font-bold text-brand-emerald dark:text-brand-gold"
                             >
-                              {st.full_name}
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>الملف</span>
                             </button>
-                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-light-subtle dark:bg-dark-subtle">
-                              {st.current_level ?? 'مبتدئ'}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/teacher/students/${st.id}/reports`)}
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[9px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-bold hover:border-brand-gold"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>التقارير</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openScheduleModalForStudent(st)}
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[9px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-bold hover:border-brand-gold"
+                            >
+                              <CalendarPlus className="w-3.5 h-3.5" />
+                              <span>جدولة</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openNewReportModal(st)}
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[9px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
+                            >
+                              <FilePlus2 className="w-3.5 h-3.5" />
+                              <span>تقرير</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCircleChangeForStudent(st)}
+                              className="w-full inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[9px] border border-light-border dark:border-dark-border text-[11px] font-bold text-light-secondary dark:text-dark-secondary hover:border-brand-gold"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>طلب تغيير نظام الحلقة</span>
+                            </button>
                           </div>
-                          <p className="text-xs text-light-secondary dark:text-dark-secondary">
-                            هاتف الطالب: {st.phone}
-                          </p>
-                          <p className="text-xs text-light-secondary dark:text-dark-secondary">
-                            هاتف ولي الأمر: {st.guardian_phone}
-                          </p>
                         </div>
-
-                        <div className="flex flex-wrap gap-1.5 pt-2 border-t border-light-border dark:border-dark-border">
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/teacher/students/${st.id}`)}
-                            className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[9px] border border-brand-emerald/40 dark:border-brand-gold/40 text-xs font-bold text-brand-emerald dark:text-brand-gold"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>الملف</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openScheduleModalForStudent(st)}
-                            className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[9px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-bold hover:border-brand-gold"
-                          >
-                            <CalendarPlus className="w-3.5 h-3.5" />
-                            <span>جدولة</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openNewReportModal(st)}
-                            className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[9px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
-                          >
-                            <FilePlus2 className="w-3.5 h-3.5" />
-                            <span>تقرير</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ))
+                      ))}
+                    </div>
+                  </section>
+                );
+              })
             )}
           </div>
         )}
 
-        {/* 2. Schedules (Deduplicated per Student) */}
+        {/* 2. Schedules (Deduplicated per Student with 4-row vertical scroll) */}
         {activeTab === 'schedules' && (
           <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -510,13 +790,13 @@ export function TeacherDashboard() {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto overflow-y-auto max-h-[260px] rounded-[10px] border border-light-border dark:border-dark-border">
               <table className="w-full min-w-[620px] text-right text-sm">
-                <thead className="bg-light-subtle dark:bg-dark-subtle border-y border-light-border dark:border-dark-border text-xs">
+                <thead className="sticky top-0 z-10 bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs">
                   <tr>
                     <th className="py-2.5 px-3">الطالب</th>
                     <th className="py-2.5 px-3">النظام</th>
-                    <th className="py-2.5 px-3">ملخص الحصص</th>
+                    <th className="py-2.5 px-3">الملخص</th>
                     <th className="py-2.5 px-3">أقرب موعد</th>
                     <th className="py-2.5 px-3">عرض الجدول</th>
                   </tr>
@@ -542,18 +822,18 @@ export function TeacherDashboard() {
                         </td>
                         <td className="py-3 px-3 text-xs text-light-secondary dark:text-dark-secondary">
                           {item.circle_system_name ?? 'غير محدد'}
+                          {item.session_mode ? ` (${SESSION_MODE_LABELS[item.session_mode]})` : ''}
                         </td>
-                        <td className="py-3 px-3">
-                          <div className="flex flex-wrap gap-1.5 text-xs">
-                            <StatusBadge label={`الإجمالي: ${item.total_count}`} variant="neutral" />
-                            <StatusBadge label={`مكتمل: ${item.completed_count}`} variant="approved" />
-                            {item.pending_approval_count > 0 && (
-                              <StatusBadge
-                                label={`بانتظار الاعتماد: ${item.pending_approval_count}`}
-                                variant="pending"
-                              />
-                            )}
-                          </div>
+                        <td className="py-3 px-3 text-xs">
+                          <span className="font-semibold text-light-secondary dark:text-dark-secondary">
+                            مكتمل {item.completed_count} من {item.total_count}
+                          </span>
+                          {item.pending_approval_count > 0 && (
+                            <span className="inline-flex items-center gap-1 mr-2 text-status-pending-text dark:text-status-pending-text-dark font-bold">
+                              <span className="w-2 h-2 rounded-full bg-yellow-400" />
+                              <span>معلق: {item.pending_approval_count}</span>
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-xs">
                           {item.next_session_date
@@ -582,17 +862,31 @@ export function TeacherDashboard() {
         {/* 3. Reports */}
         {activeTab === 'reports' && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-4">
-              <h2 className="text-base font-extrabold">تقارير تقدم الطلاب والتقييمات</h2>
-              <button
-                type="button"
-                onClick={() => openNewReportModal()}
-                disabled={students.length === 0}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold disabled:opacity-50"
-              >
-                <FilePlus2 className="w-4 h-4" />
-                <span>رفع تقرير جديد</span>
-              </button>
+            <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-extrabold">تقارير تقدم الطلاب والتقييمات</h2>
+                <button
+                  type="button"
+                  onClick={() => openNewReportModal()}
+                  disabled={students.length === 0}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold disabled:opacity-50"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>رفع تقرير جديد</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs font-bold pt-2 border-t border-light-border dark:border-dark-border">
+                <span>إجمالي التقارير: {reports.length}</span>
+                <span className="text-status-approved-text dark:text-status-approved-text-dark">
+                  تم الاطلاع / معتمد: {reviewedReportsCount}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-status-pending-text dark:text-status-pending-text-dark">
+                  {reports.length - reviewedReportsCount > 0 && (
+                    <span className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0" />
+                  )}
+                  <span>بانتظار الاطلاع: {reports.length - reviewedReportsCount}</span>
+                </span>
+              </div>
             </div>
 
             <div className="space-y-3">
@@ -601,58 +895,94 @@ export function TeacherDashboard() {
                   لا توجد تقارير مسجلة بعد.
                 </div>
               ) : (
-                reports.map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-light-subtle dark:bg-dark-subtle">
-                          {r.type === 'Teacher_Eval' ? 'تقييم من المشرفة' : 'تقرير تقدم طالب'}
-                        </span>
-                        <span className="text-sm font-extrabold">{r.target_user_name}</span>
+                reports.map((r) => {
+                  const isEvalForMeUnreviewed =
+                    r.type === 'Teacher_Eval' && r.target_user_id === user?.id && !r.is_reviewed;
+                  const isUnreviewed = !r.is_reviewed;
+                  return (
+                    <div
+                      key={r.id}
+                      className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                        isUnreviewed
+                          ? 'border-brand-gold'
+                          : 'border-light-border dark:border-dark-border'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {isUnreviewed && (
+                            <span
+                              className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0"
+                              title="لم يتم الاطلاع بعد"
+                            />
+                          )}
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-light-subtle dark:bg-dark-subtle">
+                            {r.type === 'Teacher_Eval' ? 'تقييم من المشرفة' : 'تقرير تقدم طالب'}
+                          </span>
+                          <span className="text-sm font-extrabold">{r.target_user_name}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {r.is_reviewed ? (
+                            <span className="text-[11px] font-bold text-status-approved-text dark:text-status-approved-text-dark">
+                              تم الاطلاع / معتمد ✓
+                            </span>
+                          ) : isEvalForMeUnreviewed ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleMarkEvalReviewed(r.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-brand-emerald text-white text-xs font-bold"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>تأكيد الاطلاع</span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-status-pending-text dark:text-status-pending-text-dark">
+                              بانتظار اطلاع المشرفة/الإدارة
+                            </span>
+                          )}
+                          {r.type === 'Student_Progress' && r.author_id === user?.id && (
+                            <button
+                              type="button"
+                              onClick={() => openEditReportModal(r)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-light-border dark:border-dark-border text-xs font-bold hover:border-brand-gold"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>تعديل</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      {r.type === 'Student_Progress' && r.author_id === user?.id && (
-                        <button
-                          type="button"
-                          onClick={() => openEditReportModal(r)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-light-border dark:border-dark-border text-xs font-bold hover:border-brand-gold"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>تعديل</span>
-                        </button>
-                      )}
+                      <div className="flex flex-wrap gap-3 text-xs text-light-secondary dark:text-dark-secondary">
+                        <span>الحضور: {r.attendance_count}</span>
+                        <span>الغياب: {r.absence_count}</span>
+                        {r.memorized_amount && <span>الحفظ: {r.memorized_amount}</span>}
+                        {r.recited_amount && <span>المراجعة: {r.recited_amount}</span>}
+                      </div>
+                      {r.notes && <p className="text-xs leading-relaxed">{r.notes}</p>}
                     </div>
-                    <div className="flex flex-wrap gap-3 text-xs text-light-secondary dark:text-dark-secondary">
-                      <span>الحضور: {r.attendance_count}</span>
-                      <span>الغياب: {r.absence_count}</span>
-                      {r.memorized_amount && <span>الحفظ: {r.memorized_amount}</span>}
-                      {r.recited_amount && <span>المراجعة: {r.recited_amount}</span>}
-                    </div>
-                    {r.notes && <p className="text-xs leading-relaxed">{r.notes}</p>}
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
         )}
 
-        {/* 4. Add / Remove Student Requests */}
+        {/* 4. Add / Remove Student / Change Circle Requests */}
         {activeTab === 'requests' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <form
               onSubmit={(e) => void handleSubmitRequest(e)}
               className="p-5 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-3 h-fit"
             >
-              <h3 className="text-base font-extrabold">تقديم طلب إضافة / إزالة طالب</h3>
+              <h3 className="text-base font-extrabold">تقديم طلب إداري</h3>
               <div>
                 <label className="block text-xs font-bold mb-1">نوع الطلب</label>
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border">
                   {(
                     [
                       { value: 'Add_Student', label: 'إضافة طالب' },
-                      { value: 'Remove_Student', label: 'إزالة طالب' }
+                      { value: 'Remove_Student', label: 'إزالة طالب' },
+                      { value: 'Change_Circle', label: 'تغيير الحلقة' }
                     ] as const
                   ).map((item) => (
                     <button
@@ -661,8 +991,9 @@ export function TeacherDashboard() {
                       onClick={() => {
                         setReqType(item.value);
                         setReqStudentId('');
+                        setReqCircleSystemId('');
                       }}
-                      className={`py-1.5 rounded-[8px] text-xs font-bold ${
+                      className={`py-1.5 rounded-[8px] text-[11px] font-bold ${
                         reqType === item.value
                           ? 'bg-brand-emerald text-white'
                           : 'text-light-secondary dark:text-dark-secondary'
@@ -679,18 +1010,54 @@ export function TeacherDashboard() {
                 <select
                   required
                   value={reqStudentId}
-                  onChange={(e) => setReqStudentId(e.target.value)}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setReqStudentId(id);
+                    if (reqType === 'Change_Circle') {
+                      const found = studentsDirectory.find((s) => s.id === id);
+                      const firstDiff = circleSystems.find(
+                        (cs) => cs.id !== found?.circle_system_id
+                      );
+                      setReqCircleSystemId(firstDiff?.id ?? '');
+                    }
+                  }}
                   className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
                 >
                   <option value="">اختر الطالب...</option>
                   {requestStudentOptions.map((st) => (
                     <option key={st.id} value={st.id}>
                       {st.full_name}
-                      {st.circle_system_name ? ` (${st.circle_system_name})` : ''}
+                      {st.circle_system_name
+                        ? ` (${st.circle_system_name}${st.session_mode ? ` - ${SESSION_MODE_LABELS[st.session_mode]}` : ''})`
+                        : ''}
                     </option>
                   ))}
                 </select>
               </div>
+
+              {reqType === 'Change_Circle' && (
+                <div>
+                  <label className="block text-xs font-bold mb-1">نظام الحلقة الجديد المطلوب</label>
+                  <select
+                    required
+                    value={reqCircleSystemId}
+                    onChange={(e) =>
+                      setReqCircleSystemId(e.target.value ? Number(e.target.value) : '')
+                    }
+                    className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
+                  >
+                    <option value="">اختر نظام الحلقة الجديد...</option>
+                    {circleSystems
+                      .filter((cs) => cs.id !== selectedReqStudent?.circle_system_id)
+                      .map((cs) => (
+                        <option key={cs.id} value={cs.id}>
+                          {cs.name} — {cs.sessions_per_month} حصص/شهر (
+                          {SESSION_MODE_LABELS[cs.session_mode]})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold mb-1">السبب</label>
@@ -735,6 +1102,20 @@ export function TeacherDashboard() {
                         statusKey={req.status}
                       />
                     </div>
+                    {req.request_type === 'Change_Circle' && (
+                      <p className="text-xs font-semibold text-brand-emerald dark:text-brand-gold">
+                        من: {req.current_circle_system_name ?? 'غير محدد'} ← إلى:{' '}
+                        {req.requested_circle_system_name ?? 'غير محدد'}
+                        {req.requested_circle_sessions_per_month
+                          ? ` (${req.requested_circle_sessions_per_month} حصص/شهر`
+                          : ''}
+                        {req.requested_circle_session_mode
+                          ? ` — ${SESSION_MODE_LABELS[req.requested_circle_session_mode]})`
+                          : req.requested_circle_sessions_per_month
+                            ? ')'
+                            : ''}
+                      </p>
+                    )}
                     {req.reason && (
                       <p className="text-xs text-light-secondary dark:text-dark-secondary">
                         السبب: {req.reason}
@@ -747,7 +1128,10 @@ export function TeacherDashboard() {
           </div>
         )}
 
-        {/* 5. Approved Complaints */}
+        {/* 5. Monthly Subscription Payments */}
+        {activeTab === 'payments' && <PaymentsTab onChanged={() => void loadAll()} />}
+
+        {/* 6. Approved Complaints */}
         {activeTab === 'complaints' && (
           <div className="space-y-4">
             <div className="p-3.5 rounded-[12px] bg-status-pending-bg dark:bg-status-pending-bg-dark text-status-pending-text dark:text-status-pending-text-dark text-xs font-bold">
@@ -807,7 +1191,11 @@ export function TeacherDashboard() {
                   complaints.map((c) => (
                     <div
                       key={c.id}
-                      className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
+                      className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                        highlightId && String(c.id) === highlightId
+                          ? 'border-brand-gold ring-2 ring-brand-gold/40'
+                          : 'border-light-border dark:border-dark-border'
+                      }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-bold">
@@ -836,7 +1224,7 @@ export function TeacherDashboard() {
           </div>
         )}
 
-        {/* 6. Announcements */}
+        {/* 7. Announcements (Inline Preview Link -> Modal) */}
         {activeTab === 'announcements' && (
           <div className="space-y-3">
             {announcements.length === 0 ? (
@@ -847,7 +1235,11 @@ export function TeacherDashboard() {
               announcements.map((a) => (
                 <div
                   key={a.id}
-                  className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
+                  className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                    highlightId && String(a.id) === highlightId
+                      ? 'border-brand-gold ring-2 ring-brand-gold/40'
+                      : 'border-light-border dark:border-dark-border'
+                  }`}
                 >
                   <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-light-subtle dark:bg-dark-subtle">
                     {AUDIENCE_LABELS[a.target_audience]}
@@ -858,31 +1250,15 @@ export function TeacherDashboard() {
                   </p>
                   {a.attachment_url && (
                     <div className="pt-1">
-                      {a.attachment_mime?.startsWith('image/') ? (
-                        <a
-                          href={a.attachment_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block rounded-[10px] overflow-hidden border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle"
-                        >
-                          <img
-                            src={a.attachment_url}
-                            alt={a.attachment_name ?? a.title}
-                            className="w-full max-h-72 object-contain"
-                          />
-                        </a>
-                      ) : (
-                        <a
-                          href={a.attachment_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border text-xs font-bold hover:border-brand-gold"
-                        >
-                          <FileText className="w-4 h-4 text-brand-emerald dark:text-brand-gold" />
-                          <span>{a.attachment_name ?? 'فتح المرفق'}</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
+                      <AttachmentPreviewLink
+                        attachment={{
+                          url: a.attachment_url,
+                          name: a.attachment_name,
+                          mime: a.attachment_mime,
+                          size: a.attachment_size
+                        }}
+                        onPreview={setPreviewAttachment}
+                      />
                     </div>
                   )}
                 </div>
@@ -921,7 +1297,7 @@ export function TeacherDashboard() {
                   : 'text-light-secondary dark:text-dark-secondary'
               }`}
             >
-              جدول دفعة (عدة مواعيد)
+              جدول دفعة (مستقل)
             </button>
           </div>
 
@@ -938,7 +1314,7 @@ export function TeacherDashboard() {
                       : 'bg-light-bg dark:bg-dark-bg'
                   }`}
                 >
-                  طالب واحد
+                  طالب واحد (فردي)
                 </button>
                 <button
                   type="button"
@@ -949,7 +1325,7 @@ export function TeacherDashboard() {
                       : 'bg-light-bg dark:bg-dark-bg'
                   }`}
                 >
-                  عدة طلاب
+                  عدة طلاب (جماعي)
                 </button>
               </div>
             </div>
@@ -958,13 +1334,23 @@ export function TeacherDashboard() {
               <select
                 required
                 value={schStudentId}
-                onChange={(e) => setSchStudentId(e.target.value)}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSchStudentId(id);
+                  const found = students.find((s) => s.id === id);
+                  if (found?.sessions_per_month) {
+                    setSchTotalSessions(found.sessions_per_month);
+                  }
+                }}
                 className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
               >
                 <option value="">اختر الطالب...</option>
                 {students.map((st) => (
                   <option key={st.id} value={st.id}>
                     {st.full_name}
+                    {st.circle_system_name
+                      ? ` (${st.sessions_per_month ?? ''} حصص • ${SESSION_MODE_LABELS[st.session_mode ?? 'Individual']})`
+                      : ''}
                   </option>
                 ))}
               </select>
@@ -973,23 +1359,60 @@ export function TeacherDashboard() {
                 {students.map((st) => (
                   <label
                     key={st.id}
-                    className="flex items-center gap-2 px-2 py-1 rounded-[8px] hover:bg-light-subtle dark:hover:bg-dark-subtle text-xs cursor-pointer"
+                    className="flex items-center justify-between gap-2 px-2 py-1 rounded-[8px] hover:bg-light-subtle dark:hover:bg-dark-subtle text-xs cursor-pointer"
                   >
-                    <input
-                      type="checkbox"
-                      checked={schStudentIds.includes(st.id)}
-                      onChange={() =>
-                        setSchStudentIds((prev) =>
-                          prev.includes(st.id) ? prev.filter((x) => x !== st.id) : [...prev, st.id]
-                        )
-                      }
-                    />
-                    <span className="font-semibold">{st.full_name}</span>
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={schStudentIds.includes(st.id)}
+                        onChange={() =>
+                          setSchStudentIds((prev) =>
+                            prev.includes(st.id) ? prev.filter((x) => x !== st.id) : [...prev, st.id]
+                          )
+                        }
+                      />
+                      <span className="font-semibold">{st.full_name}</span>
+                    </span>
+                    <span className="text-[11px] text-light-secondary dark:text-dark-secondary">
+                      {st.sessions_per_month ?? '—'} حصص • {SESSION_MODE_LABELS[st.session_mode ?? 'Individual']}
+                    </span>
                   </label>
                 ))}
               </div>
             )}
           </div>
+
+          {schMultiMode === 'one' &&
+            selectedSingleSchStudent?.sessions_per_month &&
+            schDate && (() => {
+              const [sy, sm] = schDate.split('-').map(Number);
+              const primaryRows = schedules.filter((s) => {
+                const [y, m] = s.session_date.split('-').map(Number);
+                return (
+                  s.student_id === selectedSingleSchStudent.id &&
+                  y === sy &&
+                  m === sm &&
+                  !s.is_overflow &&
+                  s.approval_status !== 'Rejected'
+                );
+              });
+              const activeCnt = primaryRows.filter((s) => s.status !== 'Cancelled').length;
+              const cancelledCnt = primaryRows.filter((s) => s.status === 'Cancelled').length;
+              const quota = selectedSingleSchStudent.sessions_per_month ?? 8;
+              return (
+                <div
+                  className={`p-2.5 rounded-[10px] text-xs font-semibold ${
+                    activeCnt >= quota
+                      ? 'bg-status-pending-bg dark:bg-status-pending-bg-dark text-status-pending-text dark:text-status-pending-text-dark'
+                      : 'bg-light-subtle dark:bg-dark-subtle'
+                  }`}
+                >
+                  {activeCnt >= quota
+                    ? `تم استيفاء الحصة الشهرية (${activeCnt}/${quota}) في ${formatArabicMonth(sm, sy)}. الحصص الإضافية ستُوضع في جدول مستقل.`
+                    : `رصيد ${formatArabicMonth(sm, sy)}: ${activeCnt}/${quota}${cancelledCnt > 0 ? ` (توجد ${cancelledCnt} حصة ملغاة تتيح التعويض)` : ''}`}
+                </div>
+              );
+            })()}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -1203,6 +1626,11 @@ export function TeacherDashboard() {
           </div>
         </form>
       </Modal>
+
+      <AttachmentPreviewModal
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </DashboardLayout>
   );
 }

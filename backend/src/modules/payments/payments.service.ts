@@ -1,0 +1,712 @@
+import fs from 'fs';
+import path from 'path';
+import { query } from '../../config/db';
+import { sendAdminAlertEmail, sendEmail } from '../../config/mailer';
+import { AuthenticatedUser } from '../../middlewares/authenticateJWT';
+import { writeAuditLog } from '../../middlewares/auditLogger';
+import { AppError } from '../../middlewares/errorHandler';
+import {
+  dispatchBulkNotifications,
+  dispatchNotification
+} from '../notifications/notifications.service';
+import {
+  ListPaymentsQuery,
+  RemindPaymentInput,
+  ReviewPaymentInput,
+  SubmitPaymentInput,
+  UpdateRejectedPaymentInput
+} from './payments.validation';
+
+export type PaymentStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface ReceiptAttachment {
+  url: string;
+  name: string;
+  mime: string;
+  size: number;
+}
+
+export interface PaymentViewRow {
+  id: number;
+  student_id: string;
+  student_name: string;
+  student_phone: string;
+  guardian_phone: string;
+  circle_system_name: string | null;
+  sessions_per_month: number | null;
+  session_mode: 'Individual' | 'Group' | null;
+  teacher_id: string | null;
+  teacher_name: string | null;
+  billing_month: number;
+  billing_year: number;
+  amount: string | null;
+  transfer_reference: string | null;
+  student_notes: string | null;
+  receipt_url: string;
+  receipt_name: string;
+  receipt_mime: string | null;
+  receipt_size: number | null;
+  status: PaymentStatus;
+  reviewer_id: string | null;
+  reviewer_name: string | null;
+  reviewer_reply: string | null;
+  reviewed_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface StudentPaymentStatusEntry {
+  student_id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  guardian_phone: string;
+  circle_system_name: string | null;
+  sessions_per_month: number | null;
+  session_mode: 'Individual' | 'Group' | null;
+  teacher_id: string | null;
+  teacher_name: string | null;
+  payment_status: 'Not_Submitted' | PaymentStatus;
+  payment_id: number | null;
+  amount: string | null;
+  receipt_url: string | null;
+  reviewer_reply: string | null;
+  reviewed_at: Date | null;
+}
+
+export interface PaymentsOverviewResponse {
+  period: { month: number; year: number };
+  payments: PaymentViewRow[];
+  current_month_payment?: PaymentViewRow | null;
+  paid_students: StudentPaymentStatusEntry[];
+  pending_students: StudentPaymentStatusEntry[];
+  unpaid_students: StudentPaymentStatusEntry[];
+  counts: {
+    total_students: number;
+    approved_count: number;
+    pending_count: number;
+    rejected_count: number;
+    not_submitted_count: number;
+    unpaid_count: number;
+  };
+}
+
+const PAYMENT_SELECT = `
+  SELECT p.id,
+         p.student_id,
+         st.full_name AS student_name,
+         st.phone AS student_phone,
+         COALESCE(sp.guardian_phone, '') AS guardian_phone,
+         cs.name AS circle_system_name,
+         cs.sessions_per_month,
+         cs.session_mode,
+         sp.teacher_id,
+         t.full_name AS teacher_name,
+         p.billing_month,
+         p.billing_year,
+         p.amount::text AS amount,
+         p.transfer_reference,
+         p.student_notes,
+         p.receipt_url,
+         p.receipt_name,
+         p.receipt_mime,
+         p.receipt_size,
+         p.status,
+         p.reviewer_id,
+         rev.full_name AS reviewer_name,
+         p.reviewer_reply,
+         p.reviewed_at,
+         p.created_at,
+         p.updated_at
+  FROM payments p
+  INNER JOIN users st ON st.id = p.student_id
+  LEFT JOIN student_profiles sp ON sp.user_id = p.student_id
+  LEFT JOIN circle_systems cs ON cs.id = sp.circle_system_id
+  LEFT JOIN users t ON t.id = sp.teacher_id
+  LEFT JOIN users rev ON rev.id = p.reviewer_id
+`;
+
+function removePaymentFileIfLocal(receiptUrl: string | null | undefined): void {
+  if (!receiptUrl || !receiptUrl.startsWith('/uploads/payments/')) return;
+  const resolved = path.resolve(
+    process.cwd(),
+    'uploads/payments',
+    path.basename(receiptUrl)
+  );
+  fs.promises.unlink(resolved).catch(() => undefined);
+}
+
+export async function listPaymentsOverview(
+  actor: AuthenticatedUser,
+  filters: ListPaymentsQuery
+): Promise<PaymentsOverviewResponse> {
+  const now = new Date();
+  const month = filters.month ?? now.getUTCMonth() + 1;
+  const year = filters.year ?? now.getUTCFullYear();
+
+  if (actor.role === 'Student') {
+    const res = await query<PaymentViewRow>(
+      `${PAYMENT_SELECT}
+       WHERE p.student_id = $1
+       ORDER BY p.billing_year DESC, p.billing_month DESC, p.updated_at DESC`,
+      [actor.id]
+    );
+    const currentMonthPayment =
+      res.rows.find((r) => r.billing_month === month && r.billing_year === year) ?? null;
+
+    return {
+      period: { month, year },
+      payments: res.rows,
+      current_month_payment: currentMonthPayment,
+      paid_students: [],
+      pending_students: [],
+      unpaid_students: [],
+      counts: {
+        total_students: 1,
+        approved_count: currentMonthPayment?.status === 'Approved' ? 1 : 0,
+        pending_count: currentMonthPayment?.status === 'Pending' ? 1 : 0,
+        rejected_count: currentMonthPayment?.status === 'Rejected' ? 1 : 0,
+        not_submitted_count: currentMonthPayment ? 0 : 1,
+        unpaid_count: currentMonthPayment?.status === 'Approved' ? 0 : 1
+      }
+    };
+  }
+
+  // Teacher / SuperAdmin overview for (month, year)
+  const paymentConditions: string[] = ['p.billing_month = $1', 'p.billing_year = $2'];
+  const paymentParams: unknown[] = [month, year];
+
+  const studentConditions: string[] = [`u.role = 'Student'`, `u.status = 'Approved'`];
+  const studentParams: unknown[] = [];
+
+  if (actor.role === 'Teacher') {
+    paymentParams.push(actor.id);
+    paymentConditions.push(`sp.teacher_id = $${paymentParams.length}`);
+    studentParams.push(actor.id);
+    studentConditions.push(`sp.teacher_id = $${studentParams.length}`);
+  } else if (filters.teacher_id) {
+    paymentParams.push(filters.teacher_id);
+    paymentConditions.push(`sp.teacher_id = $${paymentParams.length}`);
+    studentParams.push(filters.teacher_id);
+    studentConditions.push(`sp.teacher_id = $${studentParams.length}`);
+  }
+
+  if (filters.status) {
+    paymentParams.push(filters.status);
+    paymentConditions.push(`p.status = $${paymentParams.length}`);
+  }
+
+  const [paymentsRes, allStudentsRes] = await Promise.all([
+    query<PaymentViewRow>(
+      `${PAYMENT_SELECT}
+       WHERE ${paymentConditions.join(' AND ')}
+       ORDER BY CASE p.status
+                  WHEN 'Pending' THEN 1
+                  WHEN 'Rejected' THEN 2
+                  ELSE 3
+                END ASC,
+                p.updated_at DESC`,
+      paymentParams
+    ),
+    query<{
+      student_id: string;
+      full_name: string;
+      email: string;
+      phone: string;
+      guardian_phone: string;
+      circle_system_name: string | null;
+      sessions_per_month: number | null;
+      session_mode: 'Individual' | 'Group' | null;
+      teacher_id: string | null;
+      teacher_name: string | null;
+      payment_status: 'Not_Submitted' | PaymentStatus;
+      payment_id: number | null;
+      amount: string | null;
+      receipt_url: string | null;
+      reviewer_reply: string | null;
+      reviewed_at: Date | null;
+    }>(
+      `SELECT u.id AS student_id,
+              u.full_name,
+              u.email,
+              u.phone,
+              COALESCE(sp.guardian_phone, '') AS guardian_phone,
+              cs.name AS circle_system_name,
+              cs.sessions_per_month,
+              cs.session_mode,
+              sp.teacher_id,
+              t.full_name AS teacher_name,
+              COALESCE(p.status, 'Not_Submitted') AS payment_status,
+              p.id AS payment_id,
+              p.amount::text AS amount,
+              p.receipt_url,
+              p.reviewer_reply,
+              p.reviewed_at
+       FROM users u
+       INNER JOIN student_profiles sp ON sp.user_id = u.id
+       LEFT JOIN circle_systems cs ON cs.id = sp.circle_system_id
+       LEFT JOIN users t ON t.id = sp.teacher_id
+       LEFT JOIN payments p
+         ON p.student_id = u.id
+        AND p.billing_month = $${studentParams.length + 1}
+        AND p.billing_year = $${studentParams.length + 2}
+       WHERE ${studentConditions.join(' AND ')}
+       ORDER BY u.full_name ASC`,
+      [...studentParams, month, year]
+    )
+  ]);
+
+  const paidStudents = allStudentsRes.rows.filter((s) => s.payment_status === 'Approved');
+  const pendingStudents = allStudentsRes.rows.filter((s) => s.payment_status === 'Pending');
+  const rejectedStudents = allStudentsRes.rows.filter((s) => s.payment_status === 'Rejected');
+  const notSubmittedStudents = allStudentsRes.rows.filter(
+    (s) => s.payment_status === 'Not_Submitted'
+  );
+  const unpaidStudents = allStudentsRes.rows.filter(
+    (s) => s.payment_status === 'Not_Submitted' || s.payment_status === 'Rejected'
+  );
+
+  return {
+    period: { month, year },
+    payments: paymentsRes.rows,
+    paid_students: paidStudents,
+    pending_students: pendingStudents,
+    unpaid_students: unpaidStudents,
+    counts: {
+      total_students: allStudentsRes.rows.length,
+      approved_count: paidStudents.length,
+      pending_count: pendingStudents.length,
+      rejected_count: rejectedStudents.length,
+      not_submitted_count: notSubmittedStudents.length,
+      unpaid_count: unpaidStudents.length
+    }
+  };
+}
+
+async function getPaymentViewById(paymentId: number): Promise<PaymentViewRow> {
+  const res = await query<PaymentViewRow>(
+    `${PAYMENT_SELECT} WHERE p.id = $1 LIMIT 1`,
+    [paymentId]
+  );
+  if (res.rows.length === 0) {
+    throw new AppError(404, 'سجل الدفع غير موجود.');
+  }
+  return res.rows[0];
+}
+
+async function notifyTeacherAndAdminsOnPayment(
+  studentId: string,
+  studentName: string,
+  month: number,
+  year: number,
+  paymentId: number,
+  isResubmission: boolean
+): Promise<void> {
+  const recipientsRes = await query<{ id: string }>(
+    `SELECT DISTINCT id
+     FROM users
+     WHERE status = 'Approved'
+       AND (
+         role = 'SuperAdmin'
+         OR id IN (SELECT teacher_id FROM student_profiles WHERE user_id = $1 AND teacher_id IS NOT NULL)
+       )`,
+    [studentId]
+  );
+
+  const recipientIds = recipientsRes.rows.map((r) => r.id);
+  const title = isResubmission
+    ? `إعادة رفع إيصال دفع من ${studentName}`
+    : `إيصال دفع شهري جديد من ${studentName}`;
+  const body = `رفع الطالب ${studentName} صورة إيصال الدفع لشهر ${month}/${year} وبانتظار المراجعة والاعتماد.`;
+
+  await dispatchBulkNotifications(recipientIds, {
+    title,
+    body,
+    type: 'Payment_Submitted',
+    referenceId: paymentId
+  });
+
+  await sendAdminAlertEmail(
+    title,
+    `<p>${body}</p>`,
+    body
+  ).catch(() => undefined);
+}
+
+export async function submitPayment(
+  actor: AuthenticatedUser,
+  input: SubmitPaymentInput,
+  receipt: ReceiptAttachment | null
+): Promise<PaymentViewRow> {
+  if (!receipt) {
+    throw new AppError(400, 'يرجى إرفاق صورة إيصال التحويل.');
+  }
+
+  const now = new Date();
+  const billingMonth = input.billing_month ?? now.getUTCMonth() + 1;
+  const billingYear = input.billing_year ?? now.getUTCFullYear();
+
+  const existingRes = await query<{
+    id: number;
+    status: PaymentStatus;
+    receipt_url: string;
+    reviewer_reply: string | null;
+  }>(
+    `SELECT id, status, receipt_url, reviewer_reply
+     FROM payments
+     WHERE student_id = $1 AND billing_month = $2 AND billing_year = $3
+     LIMIT 1`,
+    [actor.id, billingMonth, billingYear]
+  );
+
+  if (existingRes.rows.length > 0) {
+    const existing = existingRes.rows[0];
+    if (existing.status === 'Approved') {
+      throw new AppError(409, 'تم اعتماد دفع الاشتراك لهذا الشهر بالفعل ولا يمكن تعديله.');
+    }
+    if (existing.status === 'Pending') {
+      throw new AppError(
+        409,
+        'تم رفع إيصال الدفع لهذا الشهر بالفعل وهو قيد المراجعة ولا يمكن تعديله إلا في حال الرفض أو وجود خطأ.'
+      );
+    }
+
+    // status === 'Rejected': allow re-upload / editing within the same month
+    await query(
+      `UPDATE payments
+       SET amount = COALESCE($1, amount),
+           transfer_reference = COALESCE($2, transfer_reference),
+           student_notes = COALESCE($3, student_notes),
+           receipt_url = $4,
+           receipt_name = $5,
+           receipt_mime = $6,
+           receipt_size = $7,
+           status = 'Pending',
+           reviewer_id = NULL,
+           reviewer_reply = NULL,
+           reviewed_at = NULL,
+           updated_at = NOW()
+       WHERE id = $8`,
+      [
+        input.amount ?? null,
+        input.transfer_reference ?? null,
+        input.student_notes ?? null,
+        receipt.url,
+        receipt.name,
+        receipt.mime,
+        receipt.size,
+        existing.id
+      ]
+    );
+
+    if (existing.receipt_url !== receipt.url) {
+      removePaymentFileIfLocal(existing.receipt_url);
+    }
+
+    await writeAuditLog({
+      actorId: actor.id,
+      action: 'PAYMENT_RESUBMITTED',
+      targetTable: 'payments',
+      targetId: String(existing.id),
+      details: {
+        billing_month: billingMonth,
+        billing_year: billingYear,
+        previous_reply: existing.reviewer_reply
+      }
+    });
+
+    await notifyTeacherAndAdminsOnPayment(
+      actor.id,
+      actor.fullName,
+      billingMonth,
+      billingYear,
+      existing.id,
+      true
+    );
+
+    return getPaymentViewById(existing.id);
+  }
+
+  const inserted = await query<{ id: number }>(
+    `INSERT INTO payments (
+       student_id, billing_month, billing_year, amount, transfer_reference, student_notes,
+       receipt_url, receipt_name, receipt_mime, receipt_size
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     RETURNING id`,
+    [
+      actor.id,
+      billingMonth,
+      billingYear,
+      input.amount ?? null,
+      input.transfer_reference ?? null,
+      input.student_notes ?? null,
+      receipt.url,
+      receipt.name,
+      receipt.mime,
+      receipt.size
+    ]
+  );
+
+  const paymentId = inserted.rows[0].id;
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'PAYMENT_SUBMITTED',
+    targetTable: 'payments',
+    targetId: String(paymentId),
+    details: {
+      billing_month: billingMonth,
+      billing_year: billingYear,
+      amount: input.amount ?? null
+    }
+  });
+
+  await notifyTeacherAndAdminsOnPayment(
+    actor.id,
+    actor.fullName,
+    billingMonth,
+    billingYear,
+    paymentId,
+    false
+  );
+
+  return getPaymentViewById(paymentId);
+}
+
+export async function updateRejectedPayment(
+  actor: AuthenticatedUser,
+  paymentId: number,
+  input: UpdateRejectedPaymentInput,
+  receipt: ReceiptAttachment | null
+): Promise<PaymentViewRow> {
+  const existingRes = await query<{
+    id: number;
+    student_id: string;
+    billing_month: number;
+    billing_year: number;
+    status: PaymentStatus;
+    receipt_url: string;
+    reviewer_reply: string | null;
+  }>(
+    `SELECT id, student_id, billing_month, billing_year, status, receipt_url, reviewer_reply
+     FROM payments
+     WHERE id = $1
+     LIMIT 1`,
+    [paymentId]
+  );
+
+  if (existingRes.rows.length === 0) {
+    throw new AppError(404, 'سجل الدفع غير موجود.');
+  }
+
+  const existing = existingRes.rows[0];
+  if (existing.student_id !== actor.id) {
+    throw new AppError(403, 'ليس لديك صلاحية لتعديل هذا الدفع.');
+  }
+
+  if (existing.status !== 'Rejected') {
+    throw new AppError(
+      409,
+      'لا يمكن تعديل إيصال الدفع إلا إذا قامت الإدارة أو المعلمة برفضه أو الإبلاغ عن خطأ.'
+    );
+  }
+
+  await query(
+    `UPDATE payments
+     SET amount = COALESCE($1, amount),
+         transfer_reference = CASE WHEN $2::boolean THEN $3 ELSE transfer_reference END,
+         student_notes = CASE WHEN $4::boolean THEN $5 ELSE student_notes END,
+         receipt_url = COALESCE($6, receipt_url),
+         receipt_name = COALESCE($7, receipt_name),
+         receipt_mime = COALESCE($8, receipt_mime),
+         receipt_size = COALESCE($9, receipt_size),
+         status = 'Pending',
+         reviewer_id = NULL,
+         reviewer_reply = NULL,
+         reviewed_at = NULL,
+         updated_at = NOW()
+     WHERE id = $10`,
+    [
+      input.amount ?? null,
+      input.transfer_reference !== undefined,
+      input.transfer_reference ?? null,
+      input.student_notes !== undefined,
+      input.student_notes ?? null,
+      receipt?.url ?? null,
+      receipt?.name ?? null,
+      receipt?.mime ?? null,
+      receipt?.size ?? null,
+      paymentId
+    ]
+  );
+
+  if (receipt && receipt.url !== existing.receipt_url) {
+    removePaymentFileIfLocal(existing.receipt_url);
+  }
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'PAYMENT_RESUBMITTED',
+    targetTable: 'payments',
+    targetId: String(paymentId),
+    details: {
+      billing_month: existing.billing_month,
+      billing_year: existing.billing_year,
+      previous_reply: existing.reviewer_reply
+    }
+  });
+
+  await notifyTeacherAndAdminsOnPayment(
+    actor.id,
+    actor.fullName,
+    existing.billing_month,
+    existing.billing_year,
+    paymentId,
+    true
+  );
+
+  return getPaymentViewById(paymentId);
+}
+
+export async function reviewPayment(
+  actor: AuthenticatedUser,
+  paymentId: number,
+  input: ReviewPaymentInput
+): Promise<PaymentViewRow> {
+  const existingRes = await query<{
+    id: number;
+    student_id: string;
+    billing_month: number;
+    billing_year: number;
+    teacher_id: string | null;
+  }>(
+    `SELECT p.id, p.student_id, p.billing_month, p.billing_year, sp.teacher_id
+     FROM payments p
+     LEFT JOIN student_profiles sp ON sp.user_id = p.student_id
+     WHERE p.id = $1
+     LIMIT 1`,
+    [paymentId]
+  );
+
+  if (existingRes.rows.length === 0) {
+    throw new AppError(404, 'سجل الدفع غير موجود.');
+  }
+
+  const row = existingRes.rows[0];
+
+  if (actor.role === 'Teacher' && row.teacher_id !== actor.id) {
+    throw new AppError(403, 'لا يمكنك مراجعة دفعات طالب غير مسند إليك.');
+  }
+
+  await query(
+    `UPDATE payments
+     SET status = $1,
+         reviewer_id = $2,
+         reviewer_reply = $3,
+         reviewed_at = NOW(),
+         updated_at = NOW()
+     WHERE id = $4`,
+    [input.status, actor.id, input.reviewer_reply?.trim() || null, paymentId]
+  );
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'PAYMENT_REVIEWED',
+    targetTable: 'payments',
+    targetId: String(paymentId),
+    details: {
+      status: input.status,
+      reviewer_reply: input.reviewer_reply ?? null,
+      student_id: row.student_id
+    }
+  });
+
+  const periodStr = `${row.billing_month}/${row.billing_year}`;
+  if (input.status === 'Approved') {
+    await dispatchNotification({
+      userId: row.student_id,
+      title: 'تم اعتماد الدفع الشهري',
+      body: `تمت مراجعة واعتماد إيصال الدفع لشهر ${periodStr} بنجاح.${input.reviewer_reply ? ` (${input.reviewer_reply})` : ''}`,
+      type: 'Payment_Approved',
+      referenceId: paymentId
+    });
+  } else {
+    await dispatchNotification({
+      userId: row.student_id,
+      title: 'تنبيه بشأن إيصال الدفع الشهري',
+      body: `تم رفض إيصال شهر ${periodStr}: ${input.reviewer_reply}. يمكنك إعادة رفع الإيصال من صفحة المدفوعات.`,
+      type: 'Payment_Rejected',
+      referenceId: paymentId
+    });
+  }
+
+  return getPaymentViewById(paymentId);
+}
+
+export async function sendPaymentReminder(
+  actor: AuthenticatedUser,
+  input: RemindPaymentInput
+): Promise<{ student_id: string; student_name: string }> {
+  const studentRes = await query<{
+    id: string;
+    full_name: string;
+    email: string;
+    role: string;
+    status: string;
+    teacher_id: string | null;
+  }>(
+    `SELECT u.id, u.full_name, u.email, u.role, u.status, sp.teacher_id
+     FROM users u
+     LEFT JOIN student_profiles sp ON sp.user_id = u.id
+     WHERE u.id = $1
+     LIMIT 1`,
+    [input.student_id]
+  );
+
+  if (
+    studentRes.rows.length === 0 ||
+    studentRes.rows[0].role !== 'Student' ||
+    studentRes.rows[0].status !== 'Approved'
+  ) {
+    throw new AppError(404, 'الطالب غير موجود أو غير معتمد.');
+  }
+
+  const student = studentRes.rows[0];
+  if (actor.role === 'Teacher' && student.teacher_id !== actor.id) {
+    throw new AppError(403, 'لا يمكنك إرسال تذكير لطالب غير مسند إليك.');
+  }
+
+  const bodyMessage =
+    input.message?.trim() ||
+    `تذكير بموعد الدفع لاشتراك شهر ${input.billing_month}/${input.billing_year}، يرجى إتمام التحويل ورفع صورة الإيصال عبر تبويب المدفوعات.`;
+
+  await dispatchNotification({
+    userId: student.id,
+    title: `تذكير بموعد الدفع — ${input.billing_month}/${input.billing_year}`,
+    body: bodyMessage,
+    type: 'Payment_Reminder',
+    referenceId: `${input.billing_year}-${input.billing_month}`
+  });
+
+  await sendEmail({
+    to: student.email,
+    subject: `تذكير بموعد دفع اشتراك شهر ${input.billing_month}/${input.billing_year} - أكاديمية درب القرآن`,
+    text: bodyMessage,
+    html: `<div dir="rtl" style="font-family: Tahoma, Arial, sans-serif; padding: 16px;"><h3>تذكير بموعد الدفع</h3><p>مرحباً <strong>${student.full_name}</strong>،</p><p>${bodyMessage}</p><p>مع تحيات: ${actor.fullName}</p></div>`
+  }).catch(() => undefined);
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'PAYMENT_REMINDER_SENT',
+    targetTable: 'payments',
+    targetId: student.id,
+    details: {
+      billing_month: input.billing_month,
+      billing_year: input.billing_year,
+      message: bodyMessage
+    }
+  });
+
+  return { student_id: student.id, student_name: student.full_name };
+}

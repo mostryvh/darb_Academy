@@ -29,6 +29,7 @@ export interface StudentProfileView {
   guardian_phone: string;
   circle_system_id: number | null;
   circle_system_name: string | null;
+  session_mode: 'Individual' | 'Group' | null;
   sessions_per_month: number | null;
   teacher_id: string | null;
   teacher_name: string | null;
@@ -172,6 +173,7 @@ export async function getUserById(
       `SELECT sp.guardian_phone,
               sp.circle_system_id,
               cs.name AS circle_system_name,
+              cs.session_mode,
               cs.sessions_per_month,
               sp.teacher_id,
               t.full_name AS teacher_name,

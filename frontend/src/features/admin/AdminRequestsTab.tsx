@@ -4,7 +4,7 @@ import { extractApiErrorMessage } from '../../api/client';
 import { requestsApi } from '../../api/endpoints';
 import { RequestStatus, TeacherRequestItem } from '../../api/types';
 import { StatusBadge } from '../../components/StatusBadge';
-import { REQUEST_STATUS_LABELS, REQUEST_TYPE_LABELS } from '../../components/labels';
+import { REQUEST_STATUS_LABELS, REQUEST_TYPE_LABELS, SESSION_MODE_LABELS } from '../../components/labels';
 
 export function AdminRequestsTab({ onReviewed }: { onReviewed: () => void }) {
   const [requests, setRequests] = useState<TeacherRequestItem[]>([]);
@@ -36,7 +36,7 @@ export function AdminRequestsTab({ onReviewed }: { onReviewed: () => void }) {
       await requestsApi.review(id, decision);
       setFeedback(
         decision === 'Approved'
-          ? 'تمت الموافقة على الطلب وتحديث إسناد الطالب تلقائياً.'
+          ? 'تمت الموافقة على الطلب وتحديث بيانات الطالب تلقائياً.'
           : 'تم رفض الطلب.'
       );
       await loadRequests();
@@ -59,8 +59,10 @@ export function AdminRequestsTab({ onReviewed }: { onReviewed: () => void }) {
         </div>
       )}
 
-      <div className="flex items-center justify-between bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-4">
-        <h2 className="text-base font-extrabold">طلبات المعلمات (إضافة / إزالة طالب)</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-4">
+        <h2 className="text-base font-extrabold">
+          طلبات المعلمات (إضافة / إزالة طالب / تغيير نظام الحلقة)
+        </h2>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as RequestStatus | '')}
@@ -98,6 +100,20 @@ export function AdminRequestsTab({ onReviewed }: { onReviewed: () => void }) {
                 <p className="text-sm font-bold">
                   المعلمة: {req.teacher_name} — الطالب: {req.student_name}
                 </p>
+                {req.request_type === 'Change_Circle' && (
+                  <p className="text-xs font-semibold text-brand-emerald dark:text-brand-gold">
+                    من: {req.current_circle_system_name ?? 'غير محدد'} ← إلى:{' '}
+                    {req.requested_circle_system_name ?? 'غير محدد'}
+                    {req.requested_circle_sessions_per_month
+                      ? ` (${req.requested_circle_sessions_per_month} حصص/شهر`
+                      : ''}
+                    {req.requested_circle_session_mode
+                      ? ` — ${SESSION_MODE_LABELS[req.requested_circle_session_mode]})`
+                      : req.requested_circle_sessions_per_month
+                        ? ')'
+                        : ''}
+                  </p>
+                )}
                 {req.reason && (
                   <p className="text-xs text-light-secondary dark:text-dark-secondary">
                     السبب: {req.reason}

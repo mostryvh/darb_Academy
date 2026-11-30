@@ -2,13 +2,14 @@ export type UserRole = 'SuperAdmin' | 'Supervisor' | 'Teacher' | 'Student';
 export type AccountStatus = 'Pending' | 'Approved' | 'Rejected';
 export type GenderType = 'Male' | 'Female';
 export type SessionStatus = 'Scheduled' | 'Completed' | 'Absent' | 'Cancelled';
-export type RequestType = 'Add_Student' | 'Remove_Student';
+export type RequestType = 'Add_Student' | 'Remove_Student' | 'Change_Circle';
 export type RequestStatus = 'Pending' | 'Approved' | 'Rejected';
 export type ComplaintStatus = 'Open' | 'Replied' | 'Closed';
 export type AudienceType = 'All' | 'Students' | 'Teachers' | 'Supervisors';
 export type ReportType = 'Student_Progress' | 'Teacher_Eval';
 export type SessionMode = 'Individual' | 'Group';
 export type ScheduleApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
+export type PaymentStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export interface ApiResponse<T> {
   success: boolean;
@@ -20,6 +21,7 @@ export interface StudentProfile {
   guardian_phone: string;
   circle_system_id: number | null;
   circle_system_name: string | null;
+  session_mode?: SessionMode | null;
   sessions_per_month: number | null;
   teacher_id: string | null;
   teacher_name: string | null;
@@ -63,7 +65,12 @@ export interface ScheduleItem {
   student_name: string;
   teacher_id: string;
   teacher_name: string;
+  batch_id: string;
+  batch_title: string | null;
+  is_overflow: boolean;
+  batch_created_at: string;
   circle_system_name: string | null;
+  session_mode?: SessionMode | null;
   sessions_per_month: number | null;
   session_date: string;
   start_time: string;
@@ -89,6 +96,7 @@ export interface StudentRecord {
   guardian_phone: string;
   circle_system_id: number | null;
   circle_system_name: string | null;
+  session_mode?: SessionMode | null;
   sessions_per_month: number | null;
   teacher_id: string | null;
   teacher_name: string | null;
@@ -100,6 +108,7 @@ export interface StudentRecord {
 export interface StudentCircleGroup {
   circle_system_id: number | null;
   circle_system_name: string;
+  session_mode?: SessionMode | null;
   sessions_per_month: number;
   students: StudentRecord[];
 }
@@ -131,6 +140,8 @@ export interface StudentDashboardSummary {
     memorized_amount: string | null;
     recited_amount: string | null;
     notes: string | null;
+    is_reviewed: boolean;
+    student_seen_at: string | null;
     created_at: string;
   }>;
 }
@@ -138,7 +149,10 @@ export interface StudentDashboardSummary {
 export interface StudentDirectoryEntry {
   id: string;
   full_name: string;
+  circle_system_id?: number | null;
   circle_system_name: string | null;
+  session_mode?: SessionMode | null;
+  sessions_per_month?: number | null;
   is_assigned_to_me: boolean;
 }
 
@@ -161,6 +175,11 @@ export interface ReportItem {
   memorized_amount: string | null;
   recited_amount: string | null;
   notes: string | null;
+  is_reviewed: boolean;
+  reviewed_by: string | null;
+  reviewer_name: string | null;
+  reviewed_at: string | null;
+  student_seen_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -172,6 +191,14 @@ export interface TeacherRequestItem {
   student_id: string;
   student_name: string;
   request_type: RequestType;
+  current_circle_system_id?: number | null;
+  current_circle_system_name?: string | null;
+  current_circle_session_mode?: SessionMode | null;
+  current_circle_sessions_per_month?: number | null;
+  requested_circle_system_id?: number | null;
+  requested_circle_system_name?: string | null;
+  requested_circle_session_mode?: SessionMode | null;
+  requested_circle_sessions_per_month?: number | null;
   reason: string | null;
   status: RequestStatus;
   reviewed_by: string | null;
@@ -222,4 +249,69 @@ export interface NotificationItem {
   reference_id: string | null;
   is_read: boolean;
   created_at: string;
+}
+
+export interface PaymentItem {
+  id: number;
+  student_id: string;
+  student_name: string;
+  student_phone: string;
+  guardian_phone: string;
+  circle_system_name: string | null;
+  sessions_per_month: number | null;
+  session_mode: SessionMode | null;
+  teacher_id: string | null;
+  teacher_name: string | null;
+  billing_month: number;
+  billing_year: number;
+  amount: string | null;
+  transfer_reference: string | null;
+  student_notes: string | null;
+  receipt_url: string;
+  receipt_name: string;
+  receipt_mime: string | null;
+  receipt_size: number | null;
+  status: PaymentStatus;
+  reviewer_id: string | null;
+  reviewer_name: string | null;
+  reviewer_reply: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudentPaymentStatusEntry {
+  student_id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  guardian_phone: string;
+  circle_system_name: string | null;
+  sessions_per_month: number | null;
+  session_mode: SessionMode | null;
+  teacher_id: string | null;
+  teacher_name: string | null;
+  payment_status: 'Not_Submitted' | PaymentStatus;
+  payment_id: number | null;
+  amount: string | null;
+  receipt_url: string | null;
+  reviewer_reply: string | null;
+  reviewed_at: string | null;
+}
+
+export interface PaymentsOverviewResponse {
+  period: { month: number; year: number };
+  payments: PaymentItem[];
+  current_month_payment?: PaymentItem | null;
+  paid_students: StudentPaymentStatusEntry[];
+  pending_students: StudentPaymentStatusEntry[];
+  unpaid_students: StudentPaymentStatusEntry[];
+  counts: {
+    total_students: number;
+    approved_count: number;
+    pending_count: number;
+    rejected_count: number;
+    not_submitted_count: number;
+    unpaid_count: number;
+  };
 }

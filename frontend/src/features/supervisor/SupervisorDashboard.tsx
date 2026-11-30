@@ -1,14 +1,15 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Calendar,
+  Check,
   CheckCheck,
   ClipboardCheck,
-  ExternalLink,
   FileText,
   Megaphone,
   MessageSquareWarning,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import {
@@ -28,12 +29,18 @@ import {
   StudentRecord,
   UserSummary
 } from '../../api/types';
+import {
+  AttachmentPreviewLink,
+  AttachmentPreviewModal,
+  PreviewAttachmentData
+} from '../../components/AttachmentPreviewModal';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import {
   AUDIENCE_LABELS,
   COMPLAINT_STATUS_LABELS,
   ROLE_LABELS,
+  SESSION_MODE_LABELS,
   SESSION_STATUS_LABELS
 } from '../../components/labels';
 import { groupSchedulesByStudent } from '../../components/scheduleUtils';
@@ -41,9 +48,39 @@ import { DashboardLayout, SidebarNavItem } from '../../layouts/DashboardLayout';
 
 type SupervisorTab = 'teachers' | 'schedules' | 'reports' | 'complaints' | 'announcements';
 
+const VALID_SUPERVISOR_TABS = new Set<SupervisorTab>([
+  'teachers',
+  'schedules',
+  'reports',
+  'complaints',
+  'announcements'
+]);
+
 export function SupervisorDashboard() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<SupervisorTab>('teachers');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab') as SupervisorTab | null;
+  const highlightId = searchParams.get('ref');
+
+  const [activeTab, setActiveTab] = useState<SupervisorTab>(
+    urlTab && VALID_SUPERVISOR_TABS.has(urlTab) ? urlTab : 'teachers'
+  );
+
+  useEffect(() => {
+    if (urlTab && VALID_SUPERVISOR_TABS.has(urlTab)) {
+      setActiveTab(urlTab);
+    }
+  }, [urlTab]);
+
+  const handleTabChange = (id: string) => {
+    const next = id as SupervisorTab;
+    setActiveTab(next);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', next);
+    nextParams.delete('ref');
+    setSearchParams(nextParams, { replace: true });
+  };
+
   const [teachers, setTeachers] = useState<UserSummary[]>([]);
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -54,6 +91,7 @@ export function SupervisorDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<PreviewAttachmentData | null>(null);
 
   // Teacher Eval Modal
   const [evalTeacher, setEvalTeacher] = useState<UserSummary | null>(null);
@@ -120,6 +158,16 @@ export function SupervisorDashboard() {
     }
   };
 
+  const handleMarkReportReviewed = async (reportId: number) => {
+    setError(null);
+    try {
+      const res = await reportsApi.review(reportId);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? res.data.report : r)));
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    }
+  };
+
   const handleSubmitComplaint = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -150,11 +198,19 @@ export function SupervisorDashboard() {
 
   const studentScheduleSummaries = groupSchedulesByStudent(schedules);
   const pendingCount = schedules.filter((s) => s.approval_status === 'Pending').length;
+  const studentProgressReports = reports.filter((r) => r.type === 'Student_Progress');
+  const reviewedReportsCount = reports.filter((r) => r.is_reviewed).length;
+  const unreviewedStudentReportsCount = studentProgressReports.filter((r) => !r.is_reviewed).length;
 
   const navItems: SidebarNavItem[] = [
     { id: 'teachers', label: 'المعلمات المسندات', icon: <Users className="w-4 h-4" /> },
     { id: 'schedules', label: 'متابعة الجداول', icon: <Calendar className="w-4 h-4" />, badgeCount: pendingCount },
-    { id: 'reports', label: 'التقارير والتقييمات', icon: <FileText className="w-4 h-4" /> },
+    {
+      id: 'reports',
+      label: 'التقارير والتقييمات',
+      icon: <FileText className="w-4 h-4" />,
+      badgeCount: unreviewedStudentReportsCount > 0 ? unreviewedStudentReportsCount : undefined
+    },
     { id: 'complaints', label: 'الشكاوى', icon: <MessageSquareWarning className="w-4 h-4" /> },
     { id: 'announcements', label: 'الإعلانات', icon: <Megaphone className="w-4 h-4" /> }
   ];
@@ -171,17 +227,23 @@ export function SupervisorDashboard() {
       title="لوحة المشرفة"
       navItems={navItems}
       activeTab={activeTab}
-      onTabChange={(id) => setActiveTab(id as SupervisorTab)}
+      onTabChange={handleTabChange}
     >
       <div className="space-y-5">
         {feedback && (
-          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold">
-            {feedback}
+          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold flex items-center justify-between">
+            <span>{feedback}</span>
+            <button type="button" onClick={() => setFeedback(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
         {error && (
-          <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
-            {error}
+          <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold flex items-center justify-between">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -263,13 +325,13 @@ export function SupervisorDashboard() {
         )}
 
         {activeTab === 'schedules' && (
-          <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] overflow-x-auto">
+          <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] overflow-x-auto overflow-y-auto max-h-[270px]">
             <table className="w-full min-w-[640px] text-right text-sm">
-              <thead className="bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs">
+              <thead className="sticky top-0 z-10 bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs">
                 <tr>
                   <th className="py-3 px-4">الطالب</th>
                   <th className="py-3 px-4">المعلمة</th>
-                  <th className="py-3 px-4">ملخص الحصص</th>
+                  <th className="py-3 px-4">الملخص</th>
                   <th className="py-3 px-4">أقرب موعد</th>
                   <th className="py-3 px-4">إجراءات</th>
                 </tr>
@@ -294,17 +356,16 @@ export function SupervisorDashboard() {
                         </button>
                       </td>
                       <td className="py-3 px-4 text-xs">{item.teacher_name}</td>
-                      <td className="py-3 px-4">
-                        <div className="flex flex-wrap gap-1.5 text-xs">
-                          <StatusBadge label={`الإجمالي: ${item.total_count}`} variant="neutral" />
-                          <StatusBadge label={`مكتمل: ${item.completed_count}`} variant="approved" />
-                          {item.pending_approval_count > 0 && (
-                            <StatusBadge
-                              label={`معلق: ${item.pending_approval_count}`}
-                              variant="pending"
-                            />
-                          )}
-                        </div>
+                      <td className="py-3 px-4 text-xs">
+                        <span className="font-semibold text-light-secondary dark:text-dark-secondary">
+                          مكتمل {item.completed_count} من {item.total_count}
+                        </span>
+                        {item.pending_approval_count > 0 && (
+                          <span className="inline-flex items-center gap-1 mr-2 text-status-pending-text dark:text-status-pending-text-dark font-bold">
+                            <span className="w-2 h-2 rounded-full bg-yellow-400" />
+                            <span>معلق: {item.pending_approval_count}</span>
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-xs">
                         {item.next_session_date
@@ -341,33 +402,83 @@ export function SupervisorDashboard() {
         )}
 
         {activeTab === 'reports' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
+            <div className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-extrabold">التقارير والتقييمات</h2>
+              <div className="flex flex-wrap items-center gap-4 text-xs font-bold">
+                <span>إجمالي التقارير: {reports.length}</span>
+                <span className="text-status-approved-text dark:text-status-approved-text-dark">
+                  تم الاطلاع / معتمد: {reviewedReportsCount}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-status-pending-text dark:text-status-pending-text-dark">
+                  {unreviewedStudentReportsCount > 0 && (
+                    <span className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0" />
+                  )}
+                  <span>بانتظار الاطلاع: {unreviewedStudentReportsCount}</span>
+                </span>
+              </div>
+            </div>
+
             {reports.length === 0 ? (
               <div className="p-8 text-center rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-sm text-light-secondary dark:text-dark-secondary">
                 لا توجد تقارير متاحة حالياً.
               </div>
             ) : (
-              reports.map((r) => (
-                <div
-                  key={r.id}
-                  className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-1.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-extrabold">
-                      {r.type === 'Teacher_Eval' ? 'تقييم معلمة' : 'تقدم طالب'}: {r.target_user_name}
-                    </span>
-                    <span className="text-xs text-light-secondary dark:text-dark-secondary">
-                      بواسطة: {r.author_name}
-                    </span>
+              reports.map((r) => {
+                const canReview = r.type === 'Student_Progress' && !r.is_reviewed;
+                const isUnreviewed = !r.is_reviewed;
+                return (
+                  <div
+                    key={r.id}
+                    className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                      isUnreviewed
+                        ? 'border-brand-gold'
+                        : 'border-light-border dark:border-dark-border'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        {isUnreviewed && (
+                          <span
+                            className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0"
+                            title="بانتظار الاطلاع"
+                          />
+                        )}
+                        <span className="text-sm font-extrabold">
+                          {r.type === 'Teacher_Eval' ? 'تقييم معلمة' : 'تقدم طالب'}: {r.target_user_name}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-light-secondary dark:text-dark-secondary">
+                          بواسطة: {r.author_name}
+                        </span>
+                        {canReview && (
+                          <button
+                            type="button"
+                            onClick={() => void handleMarkReportReviewed(r.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>تم الاطلاع / اعتماد</span>
+                          </button>
+                        )}
+                        {r.is_reviewed && (
+                          <span className="text-[11px] font-bold text-status-approved-text dark:text-status-approved-text-dark">
+                            تم الاطلاع ✓
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <p className="text-xs text-light-secondary dark:text-dark-secondary">
+                      حضور: {r.attendance_count} | غياب: {r.absence_count}
+                      {r.memorized_amount ? ` | الحفظ: ${r.memorized_amount}` : ''}
+                      {r.recited_amount ? ` | المراجعة: ${r.recited_amount}` : ''}
+                    </p>
+                    {r.notes && <p className="text-xs">{r.notes}</p>}
                   </div>
-                  <p className="text-xs text-light-secondary dark:text-dark-secondary">
-                    حضور: {r.attendance_count} | غياب: {r.absence_count}
-                    {r.memorized_amount ? ` | الحفظ: ${r.memorized_amount}` : ''}
-                    {r.recited_amount ? ` | المراجعة: ${r.recited_amount}` : ''}
-                  </p>
-                  {r.notes && <p className="text-xs">{r.notes}</p>}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
@@ -425,7 +536,11 @@ export function SupervisorDashboard() {
                 complaints.map((c) => (
                   <div
                     key={c.id}
-                    className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
+                    className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                      highlightId && String(c.id) === highlightId
+                        ? 'border-brand-gold ring-2 ring-brand-gold/40'
+                        : 'border-light-border dark:border-dark-border'
+                    }`}
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold">إلى/بشأن: {c.target_user_name}</span>
@@ -456,7 +571,11 @@ export function SupervisorDashboard() {
               announcements.map((a) => (
                 <div
                   key={a.id}
-                  className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-1.5"
+                  className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-1.5 ${
+                    highlightId && String(a.id) === highlightId
+                      ? 'border-brand-gold ring-2 ring-brand-gold/40'
+                      : 'border-light-border dark:border-dark-border'
+                  }`}
                 >
                   <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-light-subtle dark:bg-dark-subtle">
                     {AUDIENCE_LABELS[a.target_audience]}
@@ -467,31 +586,15 @@ export function SupervisorDashboard() {
                   </p>
                   {a.attachment_url && (
                     <div className="pt-1">
-                      {a.attachment_mime?.startsWith('image/') ? (
-                        <a
-                          href={a.attachment_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block rounded-[10px] overflow-hidden border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle"
-                        >
-                          <img
-                            src={a.attachment_url}
-                            alt={a.attachment_name ?? a.title}
-                            className="w-full max-h-72 object-contain"
-                          />
-                        </a>
-                      ) : (
-                        <a
-                          href={a.attachment_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border text-xs font-bold hover:border-brand-gold"
-                        >
-                          <FileText className="w-4 h-4 text-brand-emerald dark:text-brand-gold" />
-                          <span>{a.attachment_name ?? 'فتح المرفق'}</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
+                      <AttachmentPreviewLink
+                        attachment={{
+                          url: a.attachment_url,
+                          name: a.attachment_name,
+                          mime: a.attachment_mime,
+                          size: a.attachment_size
+                        }}
+                        onPreview={setPreviewAttachment}
+                      />
                     </div>
                   )}
                 </div>
@@ -567,19 +670,25 @@ export function SupervisorDashboard() {
             <h4 className="text-xs font-bold mb-2">الطلاب المسندون ({inspectStudents.length})</h4>
             <div className="flex flex-wrap gap-2">
               {inspectStudents.map((st) => (
-                <span
+                <button
                   key={st.id}
-                  className="px-3 py-1 rounded-full text-xs font-semibold bg-light-subtle dark:bg-dark-subtle"
+                  type="button"
+                  onClick={() => {
+                    setInspectTeacher(null);
+                    navigate(`/supervisor/students/${st.id}`);
+                  }}
+                  className="px-3 py-1 rounded-full text-xs font-semibold bg-light-subtle dark:bg-dark-subtle hover:border hover:border-brand-gold"
                 >
-                  {st.full_name} ({st.circle_system_name ?? 'غير محدد'})
-                </span>
+                  {st.full_name} ({st.circle_system_name ?? 'غير محدد'}
+                  {st.session_mode ? ` - ${SESSION_MODE_LABELS[st.session_mode]}` : ''})
+                </button>
               ))}
             </div>
           </div>
           <div>
             <h4 className="text-xs font-bold mb-2">أحدث الجلسات ({inspectSchedules.length})</h4>
-            <div className="space-y-1.5">
-              {inspectSchedules.slice(0, 10).map((s) => (
+            <div className="max-h-[210px] overflow-y-auto space-y-1.5 pr-1">
+              {inspectSchedules.map((s) => (
                 <div
                   key={s.id}
                   className="flex items-center justify-between p-2.5 rounded-[10px] bg-light-subtle dark:bg-dark-subtle text-xs"
@@ -594,6 +703,11 @@ export function SupervisorDashboard() {
           </div>
         </div>
       </Modal>
+
+      <AttachmentPreviewModal
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </DashboardLayout>
   );
 }

@@ -59,6 +59,16 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/admin/students/:studentId/reports"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allowedRoles={['SuperAdmin']}>
+              <StudentDetailPage initialSection="reports" />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
 
       <Route
         path="/supervisor"
@@ -80,6 +90,16 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/supervisor/students/:studentId/reports"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allowedRoles={['Supervisor']}>
+              <StudentDetailPage initialSection="reports" />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
 
       <Route
         path="/teacher"
@@ -97,6 +117,16 @@ export function AppRoutes() {
           <ProtectedRoute>
             <RoleGuard allowedRoles={['Teacher']}>
               <StudentDetailPage />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/teacher/students/:studentId/reports"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allowedRoles={['Teacher']}>
+              <StudentDetailPage initialSection="reports" />
             </RoleGuard>
           </ProtectedRoute>
         }

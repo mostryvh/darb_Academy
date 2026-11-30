@@ -1,14 +1,17 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   Calendar,
+  Check,
   CheckCircle2,
-  ExternalLink,
+  CreditCard,
   Eye,
   FileText,
   GraduationCap,
   Megaphone,
-  MessageSquareWarning
+  MessageSquareWarning,
+  X
 } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import {
@@ -26,21 +29,69 @@ import {
   ScheduleItem,
   StudentDashboardSummary
 } from '../../api/types';
+import {
+  AttachmentPreviewLink,
+  AttachmentPreviewModal,
+  PreviewAttachmentData
+} from '../../components/AttachmentPreviewModal';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import {
   AUDIENCE_LABELS,
   COMPLAINT_STATUS_LABELS,
   ROLE_LABELS,
+  SESSION_MODE_LABELS,
   SESSION_STATUS_LABELS
 } from '../../components/labels';
+import {
+  getStudentScheduleHeaderSummary,
+  groupSchedulesByBatch
+} from '../../components/scheduleUtils';
 import { DashboardLayout, SidebarNavItem } from '../../layouts/DashboardLayout';
+import { PaymentsTab } from '../payments/PaymentsTab';
 
-type StudentTab = 'overview' | 'schedules' | 'reports' | 'complaints' | 'announcements';
+type StudentTab =
+  | 'overview'
+  | 'schedules'
+  | 'reports'
+  | 'payments'
+  | 'complaints'
+  | 'announcements';
+
+const VALID_STUDENT_TABS = new Set<StudentTab>([
+  'overview',
+  'schedules',
+  'reports',
+  'payments',
+  'complaints',
+  'announcements'
+]);
 
 export function StudentDashboard() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab') as StudentTab | null;
+  const highlightId = searchParams.get('ref');
+
   const now = new Date();
-  const [activeTab, setActiveTab] = useState<StudentTab>('overview');
+  const [activeTab, setActiveTab] = useState<StudentTab>(
+    urlTab && VALID_STUDENT_TABS.has(urlTab) ? urlTab : 'overview'
+  );
+
+  useEffect(() => {
+    if (urlTab && VALID_STUDENT_TABS.has(urlTab)) {
+      setActiveTab(urlTab);
+    }
+  }, [urlTab]);
+
+  const handleTabChange = (id: string) => {
+    const next = id as StudentTab;
+    setActiveTab(next);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', next);
+    nextParams.delete('ref');
+    setSearchParams(nextParams, { replace: true });
+  };
+
   const [scheduleScope, setScheduleScope] = useState<'all' | 'month'>('all');
   const [month, setMonth] = useState<number>(now.getMonth() + 1);
   const [year, setYear] = useState<number>(now.getFullYear());
@@ -52,6 +103,7 @@ export function StudentDashboard() {
   const [complaintTargets, setComplaintTargets] = useState<ComplaintTargetOption[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [selectedSchedule, setSelectedSchedule] = useState<ScheduleItem | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<PreviewAttachmentData | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +171,16 @@ export function StudentDashboard() {
     }
   };
 
+  const handleMarkReportSeen = async (reportId: number) => {
+    setError(null);
+    try {
+      const res = await reportsApi.review(reportId);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? res.data.report : r)));
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    }
+  };
+
   const handleSubmitComplaint = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
@@ -138,12 +200,27 @@ export function StudentDashboard() {
     }
   };
 
+  const unseenReportsCount = reports.filter((r) => !r.student_seen_at).length;
+  const seenReportsCount = reports.length - unseenReportsCount;
+  const scheduleBatches = groupSchedulesByBatch(schedules);
+  const scheduleHeader = getStudentScheduleHeaderSummary(
+    schedules,
+    scheduleBatches,
+    dashboard?.period
+  );
+
   const navItems: SidebarNavItem[] = [
     { id: 'overview', label: 'لوحتي وتقدمي', icon: <GraduationCap className="w-4 h-4" /> },
-    { id: 'schedules', label: 'جدولي المعتمد', icon: <Calendar className="w-4 h-4" />, badgeCount: schedules.length },
-    { id: 'reports', label: 'تقارير المتابعة', icon: <FileText className="w-4 h-4" />, badgeCount: reports.length },
+    { id: 'schedules', label: 'جدولي المعتمد', icon: <Calendar className="w-4 h-4" /> },
+    {
+      id: 'reports',
+      label: 'تقارير المتابعة',
+      icon: <FileText className="w-4 h-4" />,
+      badgeCount: unseenReportsCount > 0 ? unseenReportsCount : undefined
+    },
+    { id: 'payments', label: 'المدفوعات', icon: <CreditCard className="w-4 h-4" /> },
     { id: 'complaints', label: 'الشكاوى والردود', icon: <MessageSquareWarning className="w-4 h-4" /> },
-    { id: 'announcements', label: 'الإعلانات', icon: <Megaphone className="w-4 h-4" />, badgeCount: announcements.length }
+    { id: 'announcements', label: 'الإعلانات', icon: <Megaphone className="w-4 h-4" /> }
   ];
 
   // Progress Ring geometry
@@ -157,17 +234,23 @@ export function StudentDashboard() {
       title="بوابة الطالب"
       navItems={navItems}
       activeTab={activeTab}
-      onTabChange={(id) => setActiveTab(id as StudentTab)}
+      onTabChange={handleTabChange}
     >
       <div className="space-y-5">
         {feedback && (
-          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold">
-            {feedback}
+          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold flex items-center justify-between">
+            <span>{feedback}</span>
+            <button type="button" onClick={() => setFeedback(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
         {error && (
-          <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
-            {error}
+          <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold flex items-center justify-between">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -241,7 +324,7 @@ export function StudentDashboard() {
                         : 'bg-light-subtle dark:bg-dark-subtle border-light-border dark:border-dark-border hover:border-brand-gold'
                     }`}
                   >
-                    {p.month}/{p.year} ({p.count})
+                    {p.month}/{p.year}
                   </button>
                 ))}
               </div>
@@ -258,7 +341,6 @@ export function StudentDashboard() {
               </div>
             ) : (
               <>
-                {/* Hero Card with Circular SVG Progress Ring */}
                 <section className="p-5 sm:p-6 rounded-[16px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex flex-col md:flex-row items-center justify-between gap-6">
                   <div className="space-y-3 text-center md:text-right w-full">
                     <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
@@ -266,6 +348,9 @@ export function StudentDashboard() {
                       {dashboard.student.circle_system_name && (
                         <span className="px-3 py-0.5 rounded-full text-xs font-bold bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border">
                           {dashboard.student.circle_system_name}
+                          {dashboard.student.session_mode
+                            ? ` • ${SESSION_MODE_LABELS[dashboard.student.session_mode]}`
+                            : ''}
                         </span>
                       )}
                     </div>
@@ -290,7 +375,7 @@ export function StudentDashboard() {
                     <div className="pt-1 flex flex-wrap justify-center md:justify-start gap-2">
                       <button
                         type="button"
-                        onClick={() => setActiveTab('schedules')}
+                        onClick={() => handleTabChange('schedules')}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold transition-colors"
                       >
                         <Calendar className="w-4 h-4" />
@@ -298,7 +383,15 @@ export function StudentDashboard() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setActiveTab('complaints')}
+                        onClick={() => handleTabChange('payments')}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] border border-brand-emerald dark:border-brand-gold text-brand-emerald dark:text-brand-gold text-xs font-bold transition-colors"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        <span>المدفوعات</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTabChange('complaints')}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-gold hover:bg-brand-gold-hover text-brand-emerald text-xs font-bold transition-colors"
                       >
                         <MessageSquareWarning className="w-4 h-4" />
@@ -394,7 +487,7 @@ export function StudentDashboard() {
                     <h3 className="text-base font-extrabold">أحدث تقارير المتابعة</h3>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('reports')}
+                      onClick={() => handleTabChange('reports')}
                       className="text-xs font-bold text-brand-emerald dark:text-brand-gold hover:underline"
                     >
                       عرض جميع التقارير
@@ -410,19 +503,26 @@ export function StudentDashboard() {
                       {dashboard.recent_reports.slice(0, 4).map((rep) => (
                         <div
                           key={rep.id}
-                          className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
+                          className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                            !rep.student_seen_at
+                              ? 'border-brand-gold'
+                              : 'border-light-border dark:border-dark-border'
+                          }`}
                         >
                           <div className="flex items-center justify-between text-xs">
-                            <span className="font-bold">المعلمة: {rep.author_name}</span>
+                            <span className="inline-flex items-center gap-2 font-bold">
+                              {!rep.student_seen_at && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0" />
+                              )}
+                              <span>المعلمة: {rep.author_name}</span>
+                            </span>
                             <span className="text-light-secondary dark:text-dark-secondary">
                               {new Date(rep.created_at).toLocaleDateString('ar-EG')}
                             </span>
                           </div>
-                          <div className="flex flex-wrap gap-2 text-xs">
-                            <StatusBadge label={`حضور: ${rep.attendance_count}`} variant="approved" />
-                            {rep.absence_count > 0 && (
-                              <StatusBadge label={`غياب: ${rep.absence_count}`} variant="alert" />
-                            )}
+                          <div className="flex flex-wrap gap-3 text-xs text-light-secondary dark:text-dark-secondary">
+                            <span>الحضور: {rep.attendance_count}</span>
+                            <span>الغياب: {rep.absence_count}</span>
                           </div>
                           {rep.memorized_amount && (
                             <p className="text-xs">
@@ -449,119 +549,208 @@ export function StudentDashboard() {
           </div>
         )}
 
-        {/* 2. Schedules Tab */}
+        {/* 2. Schedules Tab (Summary Header + Separate Tables Newest First + 4-Row Internal Scroll) */}
         {activeTab === 'schedules' && (
-          <div className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[600px] text-right text-sm">
-                <thead className="bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs">
-                  <tr>
-                    <th className="py-3 px-4">التاريخ والوقت</th>
-                    <th className="py-3 px-4">المعلمة</th>
-                    <th className="py-3 px-4">الحالة</th>
-                    <th className="py-3 px-4">تأكيد الجاهزية</th>
-                    <th className="py-3 px-4">التفاصيل</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-border dark:divide-dark-border">
-                  {schedules.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-light-secondary dark:text-dark-secondary">
-                        لا توجد حصص معتمدة في الفترة المحددة.
-                      </td>
-                    </tr>
-                  ) : (
-                    schedules.map((s) => (
-                      <tr key={s.id}>
-                        <td className="py-3 px-4 font-bold text-xs">
-                          {s.session_date} — {s.start_time.slice(0, 5)}
-                        </td>
-                        <td className="py-3 px-4 text-xs">{s.teacher_name}</td>
-                        <td className="py-3 px-4">
-                          <StatusBadge label={SESSION_STATUS_LABELS[s.status]} statusKey={s.status} />
-                        </td>
-                        <td className="py-3 px-4">
-                          {s.student_confirmed ? (
-                            <StatusBadge label="تم التأكيد ✓" variant="approved" />
-                          ) : s.status === 'Scheduled' ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleConfirmSchedule(s.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>تأكيد الحضور</span>
-                            </button>
-                          ) : (
-                            <span className="text-xs text-light-secondary dark:text-dark-secondary">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedSchedule(s)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-bold hover:border-brand-gold"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>عرض</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+          <div className="space-y-4">
+            <div className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span>
+                <strong>إجمالي الجداول:</strong> {scheduleHeader.total_tables} ({scheduleHeader.total_sessions} حصة)
+              </span>
+              <span>
+                <strong>الجدول الحالي:</strong> {scheduleHeader.current_schedule_title}
+              </span>
+              <span className="font-bold text-brand-emerald dark:text-brand-gold">
+                الشهر النشط: {scheduleHeader.active_month_label}
+              </span>
             </div>
-          </div>
-        )}
 
-        {/* 3. Full Reports History */}
-        {activeTab === 'reports' && (
-          <div className="space-y-3">
-            {reports.length === 0 ? (
+            {scheduleBatches.length === 0 ? (
               <div className="p-8 text-center rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-sm text-light-secondary dark:text-dark-secondary">
-                لا توجد تقارير متابعة مسجلة بعد.
+                لا توجد حصص معتمدة في الفترة المحددة.
               </div>
             ) : (
-              reports.map((rep) => (
-                <div
-                  key={rep.id}
-                  className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
+              scheduleBatches.map((batch) => (
+                <section
+                  key={batch.batch_id}
+                  className={`bg-light-surface dark:bg-dark-surface border rounded-[14px] p-4 space-y-3 ${
+                    batch.is_overflow
+                      ? 'border-brand-gold'
+                      : 'border-light-border dark:border-dark-border'
+                  }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-extrabold text-sm">تقرير المعلمة: {rep.author_name}</span>
-                    <span className="text-light-secondary dark:text-dark-secondary">
-                      {new Date(rep.created_at).toLocaleString('ar-EG')}
-                    </span>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm sm:text-base font-extrabold">{batch.title}</h3>
+                      {batch.is_overflow && (
+                        <span className="text-[11px] font-bold text-brand-gold-hover dark:text-brand-gold">
+                          (جدول إضافي)
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-light-secondary dark:text-dark-secondary">
+                      {batch.month_label}
+                    </p>
                   </div>
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    <StatusBadge label={`حضور: ${rep.attendance_count}`} variant="approved" />
-                    {rep.absence_count > 0 && (
-                      <StatusBadge label={`غياب: ${rep.absence_count}`} variant="alert" />
-                    )}
+
+                  <div className="overflow-x-auto overflow-y-auto max-h-[246px] rounded-[10px] border border-light-border dark:border-dark-border">
+                    <table className="w-full min-w-[600px] text-right text-sm">
+                      <thead className="sticky top-0 z-10 bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs">
+                        <tr>
+                          <th className="py-2.5 px-4">التاريخ والوقت</th>
+                          <th className="py-2.5 px-4">المعلمة</th>
+                          <th className="py-2.5 px-4">الحالة</th>
+                          <th className="py-2.5 px-4">تأكيد الجاهزية</th>
+                          <th className="py-2.5 px-4">التفاصيل</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-light-border dark:divide-dark-border">
+                        {batch.schedules.map((s) => (
+                          <tr key={s.id}>
+                            <td className="py-2.5 px-4 font-bold text-xs whitespace-nowrap">
+                              {s.session_date} — {s.start_time.slice(0, 5)}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs">{s.teacher_name}</td>
+                            <td className="py-2.5 px-4">
+                              <StatusBadge
+                                label={SESSION_STATUS_LABELS[s.status]}
+                                statusKey={s.status}
+                              />
+                            </td>
+                            <td className="py-2.5 px-4">
+                              {s.student_confirmed ? (
+                                <StatusBadge label="تم التأكيد ✓" variant="approved" />
+                              ) : s.status === 'Scheduled' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleConfirmSchedule(s.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>تأكيد الحضور</span>
+                                </button>
+                              ) : (
+                                <span className="text-xs text-light-secondary dark:text-dark-secondary">
+                                  —
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedSchedule(s)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-bold hover:border-brand-gold"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>عرض</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                  {rep.memorized_amount && (
-                    <p className="text-sm">
-                      <strong>الحفظ:</strong> {rep.memorized_amount}
-                    </p>
-                  )}
-                  {rep.recited_amount && (
-                    <p className="text-sm">
-                      <strong>المراجعة:</strong> {rep.recited_amount}
-                    </p>
-                  )}
-                  {rep.notes && (
-                    <p className="text-xs text-light-secondary dark:text-dark-secondary bg-light-subtle dark:bg-dark-subtle p-3 rounded-[10px]">
-                      {rep.notes}
-                    </p>
-                  )}
-                </div>
+                </section>
               ))
             )}
           </div>
         )}
 
-        {/* 4. Complaints (Always Available) */}
+        {/* 3. Full Reports History with Clean Summary Bar + Yellow Dot */}
+        {activeTab === 'reports' && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-extrabold">تقارير المتابعة</h2>
+              <div className="flex flex-wrap items-center gap-4 text-xs font-bold">
+                <span>إجمالي التقارير: {reports.length}</span>
+                <span className="text-status-approved-text dark:text-status-approved-text-dark">
+                  تم الاطلاع: {seenReportsCount}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-status-pending-text dark:text-status-pending-text-dark">
+                  {unseenReportsCount > 0 && (
+                    <span className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0" />
+                  )}
+                  <span>جديدة (لم يُطلع عليها): {unseenReportsCount}</span>
+                </span>
+              </div>
+            </div>
+
+            {reports.length === 0 ? (
+              <div className="p-8 text-center rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-sm text-light-secondary dark:text-dark-secondary">
+                لا توجد تقارير متابعة مسجلة بعد.
+              </div>
+            ) : (
+              reports.map((rep) => {
+                const isUnseen = !rep.student_seen_at;
+                return (
+                  <div
+                    key={rep.id}
+                    className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                      isUnseen
+                        ? 'border-brand-gold'
+                        : 'border-light-border dark:border-dark-border'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        {isUnseen && (
+                          <span
+                            className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0"
+                            title="تقرير جديد"
+                          />
+                        )}
+                        <span className="font-extrabold text-sm">
+                          تقرير المعلمة: {rep.author_name}
+                        </span>
+                        <span className="text-light-secondary dark:text-dark-secondary">
+                          ({new Date(rep.created_at).toLocaleString('ar-EG')})
+                        </span>
+                      </div>
+
+                      {isUnseen ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkReportSeen(rep.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-brand-emerald hover:bg-brand-emerald-hover text-white font-bold"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>تم الاطلاع</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-bold text-status-approved-text dark:text-status-approved-text-dark">
+                          تم الاطلاع ✓
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-3 text-xs text-light-secondary dark:text-dark-secondary">
+                      <span>الحضور: {rep.attendance_count}</span>
+                      <span>الغياب: {rep.absence_count}</span>
+                    </div>
+                    {rep.memorized_amount && (
+                      <p className="text-sm">
+                        <strong>الحفظ:</strong> {rep.memorized_amount}
+                      </p>
+                    )}
+                    {rep.recited_amount && (
+                      <p className="text-sm">
+                        <strong>المراجعة:</strong> {rep.recited_amount}
+                      </p>
+                    )}
+                    {rep.notes && (
+                      <p className="text-xs text-light-secondary dark:text-dark-secondary bg-light-subtle dark:bg-dark-subtle p-3 rounded-[10px]">
+                        {rep.notes}
+                      </p>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {/* 4. Payments Tab */}
+        {activeTab === 'payments' && <PaymentsTab onChanged={() => void loadData()} />}
+
+        {/* 5. Complaints (Always Available) */}
         {activeTab === 'complaints' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <form
@@ -619,7 +808,11 @@ export function StudentDashboard() {
                 complaints.map((c) => (
                   <div
                     key={c.id}
-                    className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
+                    className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                      highlightId && String(c.id) === highlightId
+                        ? 'border-brand-gold ring-2 ring-brand-gold/40'
+                        : 'border-light-border dark:border-dark-border'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-bold">
@@ -647,7 +840,7 @@ export function StudentDashboard() {
           </div>
         )}
 
-        {/* 5. Announcements */}
+        {/* 6. Announcements (Inline Preview Link -> Modal) */}
         {activeTab === 'announcements' && (
           <div className="space-y-3">
             {announcements.length === 0 ? (
@@ -658,7 +851,11 @@ export function StudentDashboard() {
               announcements.map((a) => (
                 <div
                   key={a.id}
-                  className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
+                  className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2 ${
+                    highlightId && String(a.id) === highlightId
+                      ? 'border-brand-gold ring-2 ring-brand-gold/40'
+                      : 'border-light-border dark:border-dark-border'
+                  }`}
                 >
                   <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-light-subtle dark:bg-dark-subtle">
                     {AUDIENCE_LABELS[a.target_audience]}
@@ -669,31 +866,15 @@ export function StudentDashboard() {
                   </p>
                   {a.attachment_url && (
                     <div className="pt-1">
-                      {a.attachment_mime?.startsWith('image/') ? (
-                        <a
-                          href={a.attachment_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block rounded-[10px] overflow-hidden border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle"
-                        >
-                          <img
-                            src={a.attachment_url}
-                            alt={a.attachment_name ?? a.title}
-                            className="w-full max-h-72 object-contain"
-                          />
-                        </a>
-                      ) : (
-                        <a
-                          href={a.attachment_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border text-xs font-bold hover:border-brand-gold"
-                        >
-                          <FileText className="w-4 h-4 text-brand-emerald dark:text-brand-gold" />
-                          <span>{a.attachment_name ?? 'فتح المرفق'}</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
+                      <AttachmentPreviewLink
+                        attachment={{
+                          url: a.attachment_url,
+                          name: a.attachment_name,
+                          mime: a.attachment_mime,
+                          size: a.attachment_size
+                        }}
+                        onPreview={setPreviewAttachment}
+                      />
                     </div>
                   )}
                 </div>
@@ -750,6 +931,11 @@ export function StudentDashboard() {
           </div>
         )}
       </Modal>
+
+      <AttachmentPreviewModal
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </DashboardLayout>
   );
 }

@@ -11,5 +11,7 @@ router.get('/', notificationsController.listNotifications);
 router.get('/unread-count', notificationsController.getUnreadCount);
 router.patch('/read-all', notificationsController.markAllAsRead);
 router.patch('/:id/read', notificationsController.markAsRead);
+router.delete('/', notificationsController.clearAllNotifications);
+router.delete('/:id', notificationsController.deleteOneNotification);
 
 export default router;

@@ -13,8 +13,7 @@ import {
   UserSummary
 } from '../../api/types';
 import { Modal } from '../../components/Modal';
-import { StatusBadge } from '../../components/StatusBadge';
-import { SESSION_MODE_LABELS } from '../../components/labels';
+import { SESSION_MODE_LABELS, formatArabicMonth } from '../../components/labels';
 import { groupSchedulesByStudent } from '../../components/scheduleUtils';
 
 interface AdminSchedulesTabProps {
@@ -368,13 +367,13 @@ export function AdminSchedulesTab({
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto overflow-y-auto max-h-[270px] rounded-[10px] border border-light-border dark:border-dark-border">
           <table className="w-full min-w-[680px] text-right text-sm">
-            <thead className="bg-light-subtle dark:bg-dark-subtle border-y border-light-border dark:border-dark-border text-xs text-light-secondary dark:text-dark-secondary">
+            <thead className="sticky top-0 z-10 bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs text-light-secondary dark:text-dark-secondary">
               <tr>
                 <th className="py-2.5 px-3">الطالب</th>
                 <th className="py-2.5 px-3">النظام / المعلمة</th>
-                <th className="py-2.5 px-3">ملخص الحصص</th>
+                <th className="py-2.5 px-3">الملخص</th>
                 <th className="py-2.5 px-3">أقرب موعد</th>
                 <th className="py-2.5 px-3">الإجراءات</th>
               </tr>
@@ -405,22 +404,24 @@ export function AdminSchedulesTab({
                       </button>
                     </td>
                     <td className="py-3 px-3 text-xs">
-                      <div className="font-semibold">{item.circle_system_name ?? 'غير محدد'}</div>
+                      <div className="font-semibold">
+                        {item.circle_system_name ?? 'غير محدد'}
+                        {item.session_mode ? ` (${SESSION_MODE_LABELS[item.session_mode]})` : ''}
+                      </div>
                       <div className="text-light-secondary dark:text-dark-secondary">
                         {item.teacher_name}
                       </div>
                     </td>
-                    <td className="py-3 px-3">
-                      <div className="flex flex-wrap gap-1.5 text-xs">
-                        <StatusBadge label={`الإجمالي: ${item.total_count}`} variant="neutral" />
-                        <StatusBadge label={`مكتمل: ${item.completed_count}`} variant="approved" />
-                        {item.pending_approval_count > 0 && (
-                          <StatusBadge
-                            label={`معلق للاعتماد: ${item.pending_approval_count}`}
-                            variant="pending"
-                          />
-                        )}
-                      </div>
+                    <td className="py-3 px-3 text-xs">
+                      <span className="font-semibold text-light-secondary dark:text-dark-secondary">
+                        مكتمل {item.completed_count} من {item.total_count}
+                      </span>
+                      {item.pending_approval_count > 0 && (
+                        <span className="inline-flex items-center gap-1 mr-2 text-status-pending-text dark:text-status-pending-text-dark font-bold">
+                          <span className="w-2 h-2 rounded-full bg-yellow-400" />
+                          <span>معلق: {item.pending_approval_count}</span>
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-3 text-xs">
                       {item.next_session_date
@@ -796,8 +797,30 @@ export function AdminSchedulesTab({
               </div>
 
               <p className="text-xs font-bold text-brand-emerald dark:text-brand-gold">
-                سيتم إنشاء إجمالي: {estimatedRows} سجل موعد في الجدول
+                سيتم إنشاء إجمالي: {estimatedRows} سجل موعد في جدول دفعة مستقل
               </p>
+              {selectedSingleStudent?.sessions_per_month &&
+                studentSelectionMode === 'one' &&
+                schDate && (() => {
+                  const [sy, sm] = schDate.split('-').map(Number);
+                  const activeCnt = schedules.filter((s) => {
+                    const [y, m] = s.session_date.split('-').map(Number);
+                    return (
+                      s.student_id === selectedSingleStudent.id &&
+                      y === sy &&
+                      m === sm &&
+                      !s.is_overflow &&
+                      s.status !== 'Cancelled' &&
+                      s.approval_status !== 'Rejected'
+                    );
+                  }).length;
+                  return (
+                    <p className="text-[11px] text-light-secondary dark:text-dark-secondary">
+                      رصيد {formatArabicMonth(sm, sy)} المستخدم للطالب: {activeCnt} من{' '}
+                      {selectedSingleStudent.sessions_per_month} (أي حصص تتجاوز الباقة الشهرية ستُوضع تلقائياً في جدول إضافي مستقل).
+                    </p>
+                  );
+                })()}
             </div>
           )}
 

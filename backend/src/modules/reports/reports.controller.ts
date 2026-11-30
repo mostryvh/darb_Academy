@@ -90,3 +90,25 @@ export async function updateReport(
     next(error);
   }
 }
+
+export async function reviewReport(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const { id } = reportIdParamSchema.parse(req.params);
+    const report = await reportsService.reviewReport(req.user, id);
+
+    res.status(200).json({
+      success: true,
+      message: 'تم تأكيد الاطلاع على التقرير بنجاح.',
+      data: { report }
+    });
+  } catch (error) {
+    next(error);
+  }
+}

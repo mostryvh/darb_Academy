@@ -134,10 +134,10 @@ export function DashboardLayout({
   );
 
   return (
-    <div className="min-h-screen bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text flex overflow-x-hidden">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[264px] shrink-0 border-l border-light-border dark:border-dark-border">
-        <div className="sticky top-0 h-screen">{sidebarContent}</div>
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden overflow-x-clip bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text flex">
+      {/* Desktop Fixed Right RTL Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col w-[264px] shrink-0 h-full border-l border-light-border dark:border-dark-border">
+        {sidebarContent}
       </aside>
 
       {/* Mobile & Tablet Collapsible Sidebar Drawer */}
@@ -155,9 +155,9 @@ export function DashboardLayout({
         </div>
       )}
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-[64px] sm:h-[68px] bg-light-surface dark:bg-dark-surface border-b border-light-border dark:border-dark-border px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-20">
+      {/* Main Content Area (Independent Scroll on Desktop) */}
+      <div className="flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden">
+        <header className="h-[64px] sm:h-[68px] shrink-0 bg-light-surface dark:bg-dark-surface border-b border-light-border dark:border-dark-border px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 lg:static z-20">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -203,7 +203,9 @@ export function DashboardLayout({
           </div>
         </header>
 
-        <main className="flex-1 p-3 sm:p-4 lg:p-6 min-w-0 animate-fade-slide">{children}</main>
+        <main className="flex-1 lg:overflow-y-auto p-3 sm:p-4 lg:p-6 min-w-0 animate-fade-slide">
+          {children}
+        </main>
       </div>
 
       <NotificationDrawer

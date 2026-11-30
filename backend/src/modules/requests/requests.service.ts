@@ -3,14 +3,14 @@ import { sendAdminAlertEmail } from '../../config/mailer';
 import { AuthenticatedUser } from '../../middlewares/authenticateJWT';
 import { writeAuditLog } from '../../middlewares/auditLogger';
 import { AppError } from '../../middlewares/errorHandler';
-import { dispatchNotification } from '../notifications/notifications.service';
+import { dispatchBulkNotifications, dispatchNotification } from '../notifications/notifications.service';
 import {
   CreateRequestInput,
   ListRequestsQuery,
   ReviewRequestInput
 } from './requests.validation';
 
-export type RequestType = 'Add_Student' | 'Remove_Student';
+export type RequestType = 'Add_Student' | 'Remove_Student' | 'Change_Circle';
 export type RequestStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export interface RequestViewRow {
@@ -20,6 +20,14 @@ export interface RequestViewRow {
   student_id: string;
   student_name: string;
   request_type: RequestType;
+  current_circle_system_id: number | null;
+  current_circle_system_name: string | null;
+  current_circle_session_mode: 'Individual' | 'Group' | null;
+  current_circle_sessions_per_month: number | null;
+  requested_circle_system_id: number | null;
+  requested_circle_system_name: string | null;
+  requested_circle_session_mode: 'Individual' | 'Group' | null;
+  requested_circle_sessions_per_month: number | null;
   reason: string | null;
   status: RequestStatus;
   reviewed_by: string | null;
@@ -35,6 +43,14 @@ const REQUEST_SELECT = `
          r.student_id,
          s.full_name AS student_name,
          r.request_type,
+         sp.circle_system_id AS current_circle_system_id,
+         cur_cs.name AS current_circle_system_name,
+         cur_cs.session_mode AS current_circle_session_mode,
+         cur_cs.sessions_per_month AS current_circle_sessions_per_month,
+         r.requested_circle_system_id,
+         req_cs.name AS requested_circle_system_name,
+         req_cs.session_mode AS requested_circle_session_mode,
+         req_cs.sessions_per_month AS requested_circle_sessions_per_month,
          r.reason,
          r.status,
          r.reviewed_by,
@@ -44,6 +60,9 @@ const REQUEST_SELECT = `
   FROM requests r
   INNER JOIN users t ON t.id = r.teacher_id
   INNER JOIN users s ON s.id = r.student_id
+  LEFT JOIN student_profiles sp ON sp.user_id = r.student_id
+  LEFT JOIN circle_systems cur_cs ON cur_cs.id = sp.circle_system_id
+  LEFT JOIN circle_systems req_cs ON req_cs.id = r.requested_circle_system_id
   LEFT JOIN users rev ON rev.id = r.reviewed_by
 `;
 
@@ -51,19 +70,28 @@ export async function listStudentsDirectory(actor: AuthenticatedUser): Promise<
   Array<{
     id: string;
     full_name: string;
+    circle_system_id: number | null;
     circle_system_name: string | null;
+    session_mode: 'Individual' | 'Group' | null;
+    sessions_per_month: number | null;
     is_assigned_to_me: boolean;
   }>
 > {
   const result = await query<{
     id: string;
     full_name: string;
+    circle_system_id: number | null;
     circle_system_name: string | null;
+    session_mode: 'Individual' | 'Group' | null;
+    sessions_per_month: number | null;
     teacher_id: string | null;
   }>(
     `SELECT u.id,
             u.full_name,
+            sp.circle_system_id,
             cs.name AS circle_system_name,
+            cs.session_mode,
+            cs.sessions_per_month,
             sp.teacher_id
      FROM users u
      INNER JOIN student_profiles sp ON sp.user_id = u.id
@@ -75,7 +103,10 @@ export async function listStudentsDirectory(actor: AuthenticatedUser): Promise<
   return result.rows.map((row) => ({
     id: row.id,
     full_name: row.full_name,
+    circle_system_id: row.circle_system_id,
     circle_system_name: row.circle_system_name,
+    session_mode: row.session_mode,
+    sessions_per_month: row.sessions_per_month,
     is_assigned_to_me: row.teacher_id === actor.id
   }));
 }
@@ -147,8 +178,9 @@ export async function createRequest(
       role: string;
       status: string;
       teacher_id: string | null;
+      circle_system_id: number | null;
     }>(
-      `SELECT u.id, u.full_name, u.role, u.status, sp.teacher_id
+      `SELECT u.id, u.full_name, u.role, u.status, sp.teacher_id, sp.circle_system_id
        FROM users u
        LEFT JOIN student_profiles sp ON sp.user_id = u.id
        WHERE u.id = $1
@@ -184,6 +216,32 @@ export async function createRequest(
     throw new AppError(400, 'الطالب مسند بالفعل إلى هذه المعلمة.');
   }
 
+  let requestedCircleName: string | null = null;
+  if (input.request_type === 'Change_Circle') {
+    if (student.teacher_id !== teacherId) {
+      throw new AppError(403, 'لا يمكنك طلب تغيير نظام حلقة لطالب غير مسند إليك.');
+    }
+    const targetCircleRes = await query<{
+      id: number;
+      name: string;
+      sessions_per_month: number;
+      session_mode: string;
+    }>(
+      `SELECT id, name, sessions_per_month, session_mode
+       FROM circle_systems
+       WHERE id = $1 AND is_active = TRUE
+       LIMIT 1`,
+      [input.requested_circle_system_id]
+    );
+    if (targetCircleRes.rows.length === 0) {
+      throw new AppError(400, 'نظام الحلقة الجديد غير موجود أو معطل.');
+    }
+    if (student.circle_system_id === input.requested_circle_system_id) {
+      throw new AppError(400, 'الطالب مسجل بالفعل على نفس نظام الحلقة المحدد.');
+    }
+    requestedCircleName = targetCircleRes.rows[0].name;
+  }
+
   const duplicatePending = await query<{ id: number }>(
     `SELECT id FROM requests
      WHERE teacher_id = $1 AND student_id = $2 AND request_type = $3 AND status = 'Pending'
@@ -196,10 +254,16 @@ export async function createRequest(
   }
 
   const inserted = await query<{ id: number }>(
-    `INSERT INTO requests (teacher_id, student_id, request_type, reason)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO requests (teacher_id, student_id, request_type, requested_circle_system_id, reason)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING id`,
-    [teacherId, input.student_id, input.request_type, input.reason]
+    [
+      teacherId,
+      input.student_id,
+      input.request_type,
+      input.request_type === 'Change_Circle' ? input.requested_circle_system_id ?? null : null,
+      input.reason
+    ]
   );
 
   const requestId = inserted.rows[0].id;
@@ -212,12 +276,33 @@ export async function createRequest(
     details: {
       teacher_id: teacherId,
       student_id: input.student_id,
-      request_type: input.request_type
+      request_type: input.request_type,
+      ...(input.requested_circle_system_id
+        ? { requested_circle_system_id: input.requested_circle_system_id }
+        : {})
     }
   });
 
   const actionLabel =
-    input.request_type === 'Add_Student' ? 'طلب إضافة طالب' : 'طلب إزالة طالب';
+    input.request_type === 'Add_Student'
+      ? 'طلب إضافة طالب'
+      : input.request_type === 'Remove_Student'
+        ? 'طلب إزالة طالب'
+        : `طلب تغيير نظام حلقة إلى (${requestedCircleName ?? ''})`;
+
+  const adminsRes = await query<{ id: string }>(
+    `SELECT id FROM users WHERE role = 'SuperAdmin' AND status = 'Approved' AND id <> $1`,
+    [actor.id]
+  );
+  await dispatchBulkNotifications(
+    adminsRes.rows.map((a) => a.id),
+    {
+      title: `${actionLabel} - ${teacher.full_name}`,
+      body: `قدمت المعلمة ${teacher.full_name} ${actionLabel} للطالب ${student.full_name}.`,
+      type: 'Request',
+      referenceId: requestId
+    }
+  );
 
   await sendAdminAlertEmail(
     `${actionLabel} - ${teacher.full_name}`,
@@ -244,6 +329,7 @@ export async function reviewRequest(
     teacher_id: string;
     student_id: string;
     request_type: RequestType;
+    requested_circle_system_id: number | null;
     status: RequestStatus;
   };
 
@@ -251,7 +337,7 @@ export async function reviewRequest(
     await client.query('BEGIN');
 
     const existing = await client.query<typeof reqRow>(
-      `SELECT id, teacher_id, student_id, request_type, status
+      `SELECT id, teacher_id, student_id, request_type, requested_circle_system_id, status
        FROM requests
        WHERE id = $1
        FOR UPDATE`,
@@ -276,12 +362,22 @@ export async function reviewRequest(
            WHERE user_id = $2`,
           [reqRow.teacher_id, reqRow.student_id]
         );
-      } else {
+      } else if (reqRow.request_type === 'Remove_Student') {
         await client.query(
           `UPDATE student_profiles
            SET teacher_id = NULL, updated_at = NOW()
            WHERE user_id = $1 AND teacher_id = $2`,
           [reqRow.student_id, reqRow.teacher_id]
+        );
+      } else if (reqRow.request_type === 'Change_Circle') {
+        if (!reqRow.requested_circle_system_id) {
+          throw new AppError(400, 'معرف نظام الحلقة المطلوب غير موجود بالطلب.');
+        }
+        await client.query(
+          `UPDATE student_profiles
+           SET circle_system_id = $1, updated_at = NOW()
+           WHERE user_id = $2`,
+          [reqRow.requested_circle_system_id, reqRow.student_id]
         );
       }
     }
@@ -305,6 +401,7 @@ export async function reviewRequest(
           request_type: reqRow.request_type,
           teacher_id: reqRow.teacher_id,
           student_id: reqRow.student_id,
+          requested_circle_system_id: reqRow.requested_circle_system_id,
           decision: input.status
         }
       },
@@ -319,16 +416,31 @@ export async function reviewRequest(
     client.release();
   }
 
+  const typeMsg =
+    reqRow.request_type === 'Change_Circle'
+      ? 'تغيير نظام الحلقة'
+      : 'تعديل قائمة طلابك';
+
   await dispatchNotification({
     userId: reqRow.teacher_id,
     title: input.status === 'Approved' ? 'تمت الموافقة على طلبك' : 'تم رفض طلبك',
     body:
       input.status === 'Approved'
-        ? 'تم اعتماد طلب تعديل قائمة طلابك من قبل الإدارة.'
-        : 'تم رفض طلب تعديل قائمة طلابك من قبل الإدارة.',
+        ? `تم اعتماد طلب ${typeMsg} من قبل الإدارة.`
+        : `تم رفض طلب ${typeMsg} من قبل الإدارة.`,
     type: 'Request',
     referenceId: requestId
   });
+
+  if (input.status === 'Approved' && reqRow.request_type === 'Change_Circle') {
+    await dispatchNotification({
+      userId: reqRow.student_id,
+      title: 'تم تحديث نظام الحلقة',
+      body: 'تمت الموافقة على تغيير نظام الحلقة الخاص بك بناءً على طلب المعلمة.',
+      type: 'Request',
+      referenceId: requestId
+    });
+  }
 
   const fullRow = await query<RequestViewRow>(
     `${REQUEST_SELECT} WHERE r.id = $1 LIMIT 1`,

@@ -1,18 +1,17 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
-import { ExternalLink, FileText, Megaphone, Paperclip, Trash2, X } from 'lucide-react';
+import { Megaphone, Paperclip, Trash2, X } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import { announcementsApi } from '../../api/endpoints';
 import { AnnouncementItem, AudienceType } from '../../api/types';
+import {
+  AttachmentPreviewLink,
+  AttachmentPreviewModal,
+  formatAttachmentSize,
+  PreviewAttachmentData
+} from '../../components/AttachmentPreviewModal';
 import { AUDIENCE_LABELS } from '../../components/labels';
 
-function formatFileSize(bytes: number | null): string {
-  if (!bytes) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-export function AdminAnnouncementsTab() {
+export function AdminAnnouncementsTab({ highlightId }: { highlightId?: string | null }) {
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +24,7 @@ export function AdminAnnouncementsTab() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [modalAttachment, setModalAttachment] = useState<PreviewAttachmentData | null>(null);
 
   const loadAnnouncements = useCallback(async () => {
     setLoading(true);
@@ -181,7 +181,7 @@ export function AdminAnnouncementsTab() {
               <div className="mt-2 p-2.5 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="truncate font-semibold">
-                    {attachment.name} ({formatFileSize(attachment.size)})
+                    {attachment.name} ({formatAttachmentSize(attachment.size)})
                   </span>
                   <button
                     type="button"
@@ -226,7 +226,12 @@ export function AdminAnnouncementsTab() {
           announcements.map((a) => (
             <div
               key={a.id}
-              className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2.5"
+              data-ref-id={String(a.id)}
+              className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2.5 ${
+                highlightId && String(a.id) === highlightId
+                  ? 'border-brand-gold ring-2 ring-brand-gold/40'
+                  : 'border-light-border dark:border-dark-border'
+              }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -250,36 +255,15 @@ export function AdminAnnouncementsTab() {
 
               {a.attachment_url && (
                 <div className="pt-1">
-                  {a.attachment_mime?.startsWith('image/') ? (
-                    <a
-                      href={a.attachment_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block rounded-[10px] overflow-hidden border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle"
-                    >
-                      <img
-                        src={a.attachment_url}
-                        alt={a.attachment_name ?? a.title}
-                        className="w-full max-h-72 object-contain"
-                      />
-                    </a>
-                  ) : (
-                    <a
-                      href={a.attachment_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-light-border dark:border-dark-border text-xs font-bold hover:border-brand-gold transition-colors"
-                    >
-                      <FileText className="w-4 h-4 text-brand-emerald dark:text-brand-gold" />
-                      <span>{a.attachment_name ?? 'فتح المرفق'}</span>
-                      {a.attachment_size && (
-                        <span className="text-light-secondary dark:text-dark-secondary">
-                          ({formatFileSize(a.attachment_size)})
-                        </span>
-                      )}
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
+                  <AttachmentPreviewLink
+                    attachment={{
+                      url: a.attachment_url,
+                      name: a.attachment_name,
+                      mime: a.attachment_mime,
+                      size: a.attachment_size
+                    }}
+                    onPreview={setModalAttachment}
+                  />
                 </div>
               )}
 
@@ -290,6 +274,11 @@ export function AdminAnnouncementsTab() {
           ))
         )}
       </section>
+
+      <AttachmentPreviewModal
+        attachment={modalAttachment}
+        onClose={() => setModalAttachment(null)}
+      />
     </div>
   );
 }

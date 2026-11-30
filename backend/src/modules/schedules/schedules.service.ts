@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { getClient, query } from '../../config/db';
 import { sendAdminAlertEmail } from '../../config/mailer';
 import { AuthenticatedUser } from '../../middlewares/authenticateJWT';
@@ -35,7 +36,12 @@ export interface ScheduleViewRow {
   student_name: string;
   teacher_id: string;
   teacher_name: string;
+  batch_id: string;
+  batch_title: string | null;
+  is_overflow: boolean;
+  batch_created_at: Date;
   circle_system_name: string | null;
+  session_mode: SessionMode | null;
   sessions_per_month: number | null;
   session_date: string;
   start_time: string;
@@ -49,13 +55,37 @@ export interface ScheduleViewRow {
   created_at: Date;
 }
 
+const MONTH_NAMES_AR: Record<number, string> = {
+  1: 'يناير',
+  2: 'فبراير',
+  3: 'مارس',
+  4: 'أبريل',
+  5: 'مايو',
+  6: 'يونيو',
+  7: 'يوليو',
+  8: 'أغسطس',
+  9: 'سبتمبر',
+  10: 'أكتوبر',
+  11: 'نوفمبر',
+  12: 'ديسمبر'
+};
+
+function formatArabicMonthYear(year: number, month: number): string {
+  return `${MONTH_NAMES_AR[month] ?? month} ${year}`;
+}
+
 const SCHEDULE_SELECT = `
   SELECT s.id,
          s.student_id,
          st.full_name AS student_name,
          s.teacher_id,
          t.full_name AS teacher_name,
+         s.batch_id::text AS batch_id,
+         s.batch_title,
+         s.is_overflow,
+         s.batch_created_at,
          cs.name AS circle_system_name,
+         cs.session_mode,
          cs.sessions_per_month,
          TO_CHAR(s.session_date, 'YYYY-MM-DD') AS session_date,
          s.start_time::text AS start_time,
@@ -259,7 +289,7 @@ export async function listSchedules(
   const result = await query<ScheduleViewRow>(
     `${SCHEDULE_SELECT}
      ${whereClause}
-     ORDER BY s.session_date ASC, s.start_time ASC`,
+     ORDER BY s.batch_created_at DESC, s.session_date ASC, s.start_time ASC, s.id ASC`,
     params
   );
 
@@ -314,6 +344,7 @@ export async function createSchedule(
   schedule: ScheduleViewRow;
   schedules: ScheduleViewRow[];
   created_count: number;
+  overflow_count: number;
 }> {
   const rawIds = [
     ...(input.student_id ? [input.student_id] : []),
@@ -327,10 +358,14 @@ export async function createSchedule(
     role: string;
     status: string;
     assigned_teacher_id: string | null;
+    sessions_per_month: number | null;
   }>(
-    `SELECT u.id, u.full_name, u.role, u.status, sp.teacher_id AS assigned_teacher_id
+    `SELECT u.id, u.full_name, u.role, u.status,
+            sp.teacher_id AS assigned_teacher_id,
+            cs.sessions_per_month
      FROM users u
      LEFT JOIN student_profiles sp ON sp.user_id = u.id
+     LEFT JOIN circle_systems cs ON cs.id = sp.circle_system_id
      WHERE u.id = ANY($1::uuid[])`,
     [targetStudentIds]
   );
@@ -349,7 +384,11 @@ export async function createSchedule(
     }
   }
 
-  const studentTeacherPairs: Array<{ studentId: string; teacherId: string }> = [];
+  const studentTeacherPairs: Array<{
+    studentId: string;
+    teacherId: string;
+    monthlyQuota: number | null;
+  }> = [];
 
   for (const stu of studentsResult.rows) {
     if (stu.role !== 'Student' || stu.status !== 'Approved') {
@@ -360,7 +399,11 @@ export async function createSchedule(
       if (stu.assigned_teacher_id !== actor.id) {
         throw new AppError(403, `الطالب (${stu.full_name}) غير مسند إليك.`);
       }
-      studentTeacherPairs.push({ studentId: stu.id, teacherId: actor.id });
+      studentTeacherPairs.push({
+        studentId: stu.id,
+        teacherId: actor.id,
+        monthlyQuota: stu.sessions_per_month
+      });
     } else {
       const effectiveTeacherId = input.teacher_id ?? stu.assigned_teacher_id;
       if (!effectiveTeacherId) {
@@ -369,7 +412,11 @@ export async function createSchedule(
           `يرجى تحديد المعلمة أو إسناد معلمة للطالب (${stu.full_name}) أولاً.`
         );
       }
-      studentTeacherPairs.push({ studentId: stu.id, teacherId: effectiveTeacherId });
+      studentTeacherPairs.push({
+        studentId: stu.id,
+        teacherId: effectiveTeacherId,
+        monthlyQuota: stu.sessions_per_month
+      });
     }
   }
 
@@ -388,6 +435,7 @@ export async function createSchedule(
         )
       : [baseDate];
 
+  const isMultiBatch = input.mode === 'batch' || sessionDates.length > 1;
   const isTeacherRequest = actor.role === 'Teacher';
   const initialApprovalStatus: ScheduleApprovalStatus = isTeacherRequest ? 'Pending' : 'Approved';
   const approvedBy = isTeacherRequest ? null : actor.id;
@@ -395,22 +443,178 @@ export async function createSchedule(
 
   const client = await getClient();
   const insertedIds: number[] = [];
+  let overflowCount = 0;
 
   try {
     await client.query('BEGIN');
 
-    for (const pair of studentTeacherPairs) {
-      for (const dateStr of sessionDates) {
+    for (let pairIdx = 0; pairIdx < studentTeacherPairs.length; pairIdx += 1) {
+      const pair = studentTeacherPairs[pairIdx];
+      const quota = pair.monthlyQuota && pair.monthlyQuota > 0 ? pair.monthlyQuota : null;
+
+      // Load active (non-Cancelled, non-Rejected, non-overflow) session counts per calendar month
+      const activeCountsRes = await client.query<{ y: number; m: number; cnt: number }>(
+        `SELECT EXTRACT(YEAR FROM session_date)::int AS y,
+                EXTRACT(MONTH FROM session_date)::int AS m,
+                COUNT(*)::int AS cnt
+         FROM schedules
+         WHERE student_id = $1
+           AND status <> 'Cancelled'
+           AND approval_status <> 'Rejected'
+           AND is_overflow = FALSE
+         GROUP BY y, m`,
+        [pair.studentId]
+      );
+
+      const monthActiveMap = new Map<string, number>();
+      for (const row of activeCountsRes.rows) {
+        monthActiveMap.set(`${row.y}-${row.m}`, row.cnt);
+      }
+
+      const baseNow = new Date(Date.now() + pairIdx * 20);
+      const [firstY, firstM] = sessionDates[0].split('-').map(Number);
+
+      if (isMultiBatch) {
+        const primaryBatchId = crypto.randomUUID();
+        const primaryBatchTitle =
+          sessionDates.length > 1
+            ? `دفعة حصص (${formatArabicMonthYear(firstY, firstM)})`
+            : `جدول شهر ${formatArabicMonthYear(firstY, firstM)}`;
+        const overflowBatchId = crypto.randomUUID();
+        const overflowBatchCreatedAt = new Date(baseNow.getTime() + 5);
+
+        for (const dateStr of sessionDates) {
+          const [y, m] = dateStr.split('-').map(Number);
+          const ym = `${y}-${m}`;
+          const activeInMonth = monthActiveMap.get(ym) ?? 0;
+
+          const goesToOverflow = quota !== null && activeInMonth >= quota;
+          if (!goesToOverflow) {
+            monthActiveMap.set(ym, activeInMonth + 1);
+          } else {
+            overflowCount += 1;
+          }
+
+          const inserted = await client.query<{ id: number }>(
+            `INSERT INTO schedules (
+               student_id, teacher_id, batch_id, batch_title, is_overflow, batch_created_at,
+               session_date, start_time, approval_status, approved_by, approved_at, notes
+             )
+             VALUES ($1, $2, $3::uuid, $4, $5, $6, $7::date, $8::time, $9, $10, $11, $12)
+             RETURNING id`,
+            [
+              pair.studentId,
+              pair.teacherId,
+              goesToOverflow ? overflowBatchId : primaryBatchId,
+              goesToOverflow
+                ? `جدول حصص إضافية (${formatArabicMonthYear(y, m)})`
+                : primaryBatchTitle,
+              goesToOverflow,
+              goesToOverflow ? overflowBatchCreatedAt : baseNow,
+              dateStr,
+              input.start_time,
+              initialApprovalStatus,
+              approvedBy,
+              approvedAt,
+              input.notes ?? null
+            ]
+          );
+          insertedIds.push(inserted.rows[0].id);
+        }
+      } else {
+        // Single session creation:
+        // Fits in primary monthly quota (including freed slots from Cancelled sessions),
+        // otherwise placed into a separate overflow schedule table for that month.
+        const dateStr = sessionDates[0];
+        const [y, m] = dateStr.split('-').map(Number);
+        const ym = `${y}-${m}`;
+        const activeInMonth = monthActiveMap.get(ym) ?? 0;
+        const goesToOverflow = quota !== null && activeInMonth >= quota;
+
+        let targetBatchId: string;
+        let targetBatchTitle: string;
+        let targetBatchCreatedAt: Date;
+
+        if (!goesToOverflow) {
+          // Join the student's active non-overflow table for this month if one has room
+          const existingBatchRes = await client.query<{
+            batch_id: string;
+            batch_title: string | null;
+            batch_created_at: Date;
+          }>(
+            `SELECT s.batch_id::text AS batch_id,
+                    s.batch_title,
+                    s.batch_created_at
+             FROM schedules s
+             WHERE s.student_id = $1
+               AND s.is_overflow = FALSE
+               AND EXTRACT(YEAR FROM s.session_date)::int = $2
+               AND EXTRACT(MONTH FROM s.session_date)::int = $3
+             GROUP BY s.batch_id, s.batch_title, s.batch_created_at
+             ORDER BY s.batch_created_at DESC
+             LIMIT 1`,
+            [pair.studentId, y, m]
+          );
+
+          if (existingBatchRes.rows.length > 0) {
+            targetBatchId = existingBatchRes.rows[0].batch_id;
+            targetBatchTitle =
+              existingBatchRes.rows[0].batch_title ?? `جدول شهر ${formatArabicMonthYear(y, m)}`;
+            targetBatchCreatedAt = existingBatchRes.rows[0].batch_created_at;
+          } else {
+            targetBatchId = crypto.randomUUID();
+            targetBatchTitle = `جدول شهر ${formatArabicMonthYear(y, m)}`;
+            targetBatchCreatedAt = baseNow;
+          }
+        } else {
+          overflowCount += 1;
+          // Separate overflow schedule table for sessions exceeding the monthly quota
+          const existingOverflowRes = await client.query<{
+            batch_id: string;
+            batch_title: string | null;
+            batch_created_at: Date;
+          }>(
+            `SELECT s.batch_id::text AS batch_id,
+                    s.batch_title,
+                    s.batch_created_at
+             FROM schedules s
+             WHERE s.student_id = $1
+               AND s.is_overflow = TRUE
+               AND EXTRACT(YEAR FROM s.session_date)::int = $2
+               AND EXTRACT(MONTH FROM s.session_date)::int = $3
+             GROUP BY s.batch_id, s.batch_title, s.batch_created_at
+             ORDER BY s.batch_created_at DESC
+             LIMIT 1`,
+            [pair.studentId, y, m]
+          );
+
+          if (existingOverflowRes.rows.length > 0) {
+            targetBatchId = existingOverflowRes.rows[0].batch_id;
+            targetBatchTitle =
+              existingOverflowRes.rows[0].batch_title ??
+              `جدول حصص إضافية (${formatArabicMonthYear(y, m)})`;
+            targetBatchCreatedAt = existingOverflowRes.rows[0].batch_created_at;
+          } else {
+            targetBatchId = crypto.randomUUID();
+            targetBatchTitle = `جدول حصص إضافية (${formatArabicMonthYear(y, m)})`;
+            targetBatchCreatedAt = new Date(baseNow.getTime() + 5);
+          }
+        }
+
         const inserted = await client.query<{ id: number }>(
           `INSERT INTO schedules (
-             student_id, teacher_id, session_date, start_time,
-             approval_status, approved_by, approved_at, notes
+             student_id, teacher_id, batch_id, batch_title, is_overflow, batch_created_at,
+             session_date, start_time, approval_status, approved_by, approved_at, notes
            )
-           VALUES ($1, $2, $3::date, $4::time, $5, $6, $7, $8)
+           VALUES ($1, $2, $3::uuid, $4, $5, $6, $7::date, $8::time, $9, $10, $11, $12)
            RETURNING id`,
           [
             pair.studentId,
             pair.teacherId,
+            targetBatchId,
+            targetBatchTitle,
+            goesToOverflow,
+            targetBatchCreatedAt,
             dateStr,
             input.start_time,
             initialApprovalStatus,
@@ -433,6 +637,7 @@ export async function createSchedule(
           mode: input.mode,
           approval_status: initialApprovalStatus,
           created_count: insertedIds.length,
+          overflow_count: overflowCount,
           student_ids: targetStudentIds,
           dates: sessionDates,
           start_time: input.start_time
@@ -485,14 +690,15 @@ export async function createSchedule(
   const createdRows = await query<ScheduleViewRow>(
     `${SCHEDULE_SELECT}
      WHERE s.id = ANY($1::int[])
-     ORDER BY s.session_date ASC, s.start_time ASC, s.id ASC`,
+     ORDER BY s.batch_created_at DESC, s.session_date ASC, s.start_time ASC, s.id ASC`,
     [insertedIds]
   );
 
   return {
     schedule: createdRows.rows[0],
     schedules: createdRows.rows,
-    created_count: createdRows.rows.length
+    created_count: createdRows.rows.length,
+    overflow_count: overflowCount
   };
 }
 

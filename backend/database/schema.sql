@@ -10,7 +10,7 @@ CREATE TYPE gender_type AS ENUM ('Male', 'Female');
 CREATE TYPE account_status AS ENUM ('Pending', 'Approved', 'Rejected');
 CREATE TYPE session_status AS ENUM ('Scheduled', 'Completed', 'Absent', 'Cancelled');
 CREATE TYPE report_type AS ENUM ('Student_Progress', 'Teacher_Eval');
-CREATE TYPE request_type AS ENUM ('Add_Student', 'Remove_Student');
+CREATE TYPE request_type AS ENUM ('Add_Student', 'Remove_Student', 'Change_Circle');
 CREATE TYPE request_status AS ENUM ('Pending', 'Approved', 'Rejected');
 CREATE TYPE complaint_status AS ENUM ('Open', 'Replied', 'Closed');
 CREATE TYPE audience_type AS ENUM ('All', 'Students', 'Teachers', 'Supervisors');
@@ -76,6 +76,10 @@ CREATE TABLE schedules (
     id SERIAL PRIMARY KEY,
     student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     teacher_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    batch_id UUID NOT NULL DEFAULT gen_random_uuid(),
+    batch_title VARCHAR(150),
+    is_overflow BOOLEAN NOT NULL DEFAULT FALSE,
+    batch_created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     session_date DATE NOT NULL,
     start_time TIME NOT NULL,
     status session_status NOT NULL DEFAULT 'Scheduled',
@@ -90,6 +94,7 @@ CREATE TABLE schedules (
 
 CREATE INDEX idx_schedules_student_date ON schedules(student_id, session_date);
 CREATE INDEX idx_schedules_teacher_date ON schedules(teacher_id, session_date);
+CREATE INDEX idx_schedules_batch ON schedules(batch_id, batch_created_at DESC);
 
 -- 6. reports
 CREATE TABLE reports (
@@ -102,6 +107,10 @@ CREATE TABLE reports (
     memorized_amount TEXT,
     recited_amount TEXT,
     notes TEXT,
+    is_reviewed BOOLEAN NOT NULL DEFAULT FALSE,
+    reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMPTZ,
+    student_seen_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -114,6 +123,7 @@ CREATE TABLE requests (
     teacher_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     request_type request_type NOT NULL,
+    requested_circle_system_id INT REFERENCES circle_systems(id) ON DELETE SET NULL,
     reason TEXT,
     status request_status NOT NULL DEFAULT 'Pending',
     reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
@@ -184,6 +194,30 @@ CREATE TABLE audit_logs (
 );
 
 CREATE INDEX idx_audit_logs_created ON audit_logs(created_at DESC);
+
+-- 12. payments (Monthly Subscription Transfer Screenshots)
+CREATE TABLE payments (
+    id SERIAL PRIMARY KEY,
+    student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    billing_month INT NOT NULL CHECK (billing_month >= 1 AND billing_month <= 12),
+    billing_year INT NOT NULL CHECK (billing_year >= 2020 AND billing_year <= 2100),
+    amount DECIMAL(10, 2),
+    transfer_reference VARCHAR(120),
+    student_notes TEXT,
+    receipt_url TEXT NOT NULL,
+    receipt_name VARCHAR(255) NOT NULL,
+    receipt_mime VARCHAR(120),
+    receipt_size INT,
+    status VARCHAR(20) NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Approved', 'Rejected')),
+    reviewer_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    reviewer_reply TEXT,
+    reviewed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_payments_student_period UNIQUE (student_id, billing_month, billing_year)
+);
+
+CREATE INDEX idx_payments_period_status ON payments(billing_year, billing_month, status);
 
 -- Default Circle Systems Seed
 INSERT INTO circle_systems (name, sessions_per_month, description) VALUES

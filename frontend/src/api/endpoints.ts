@@ -10,6 +10,9 @@ import {
   ComplaintTargetOption,
   GenderType,
   NotificationItem,
+  PaymentItem,
+  PaymentsOverviewResponse,
+  PaymentStatus,
   ReportItem,
   ReportType,
   RequestStatus,
@@ -282,7 +285,12 @@ export const schedulesApi = {
     notes?: string;
   }) => {
     const res = await apiClient.post<
-      ApiResponse<{ schedule: ScheduleItem; schedules: ScheduleItem[]; created_count: number }>
+      ApiResponse<{
+        schedule: ScheduleItem;
+        schedules: ScheduleItem[];
+        created_count: number;
+        overflow_count?: number;
+      }>
     >('/schedules', payload);
     return res.data;
   },
@@ -388,6 +396,11 @@ export const reportsApi = {
   ) => {
     const res = await apiClient.put<ApiResponse<{ report: ReportItem }>>(`/reports/${id}`, payload);
     return res.data;
+  },
+
+  review: async (id: number) => {
+    const res = await apiClient.patch<ApiResponse<{ report: ReportItem }>>(`/reports/${id}/review`);
+    return res.data;
   }
 };
 
@@ -409,6 +422,7 @@ export const requestsApi = {
   create: async (payload: {
     student_id: string;
     request_type: RequestType;
+    requested_circle_system_id?: number;
     reason: string;
   }) => {
     const res = await apiClient.post<ApiResponse<{ request: TeacherRequestItem }>>(
@@ -540,6 +554,106 @@ export const notificationsApi = {
     const res = await apiClient.patch<ApiResponse<{ updated_count: number }>>(
       '/notifications/read-all'
     );
+    return res.data;
+  },
+
+  removeOne: async (id: string) => {
+    const res = await apiClient.delete<ApiResponse<unknown>>(`/notifications/${id}`);
+    return res.data;
+  },
+
+  clearAll: async () => {
+    const res = await apiClient.delete<ApiResponse<{ deleted_count: number }>>('/notifications');
+    return res.data;
+  }
+};
+
+export const paymentsApi = {
+  list: async (params?: {
+    month?: number;
+    year?: number;
+    status?: PaymentStatus;
+    teacher_id?: string;
+  }) => {
+    const res = await apiClient.get<ApiResponse<PaymentsOverviewResponse>>('/payments', {
+      params
+    });
+    return res.data;
+  },
+
+  submit: async (payload: {
+    billing_month: number;
+    billing_year: number;
+    amount?: string;
+    transfer_reference?: string;
+    student_notes?: string;
+    receipt: File;
+  }) => {
+    const formData = new FormData();
+    formData.append('billing_month', String(payload.billing_month));
+    formData.append('billing_year', String(payload.billing_year));
+    if (payload.amount) formData.append('amount', payload.amount);
+    if (payload.transfer_reference) {
+      formData.append('transfer_reference', payload.transfer_reference);
+    }
+    if (payload.student_notes) formData.append('student_notes', payload.student_notes);
+    formData.append('receipt', payload.receipt);
+
+    const res = await apiClient.post<ApiResponse<{ payment: PaymentItem }>>(
+      '/payments',
+      formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
+    );
+    return res.data;
+  },
+
+  updateRejected: async (
+    id: number,
+    payload: {
+      amount?: string;
+      transfer_reference?: string;
+      student_notes?: string;
+      receipt?: File | null;
+    }
+  ) => {
+    const formData = new FormData();
+    if (payload.amount !== undefined) formData.append('amount', payload.amount);
+    if (payload.transfer_reference !== undefined) {
+      formData.append('transfer_reference', payload.transfer_reference);
+    }
+    if (payload.student_notes !== undefined) {
+      formData.append('student_notes', payload.student_notes);
+    }
+    if (payload.receipt) formData.append('receipt', payload.receipt);
+
+    const res = await apiClient.put<ApiResponse<{ payment: PaymentItem }>>(
+      `/payments/${id}`,
+      formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
+    );
+    return res.data;
+  },
+
+  review: async (
+    id: number,
+    payload: { status: 'Approved' | 'Rejected'; reviewer_reply?: string }
+  ) => {
+    const res = await apiClient.patch<ApiResponse<{ payment: PaymentItem }>>(
+      `/payments/${id}/review`,
+      payload
+    );
+    return res.data;
+  },
+
+  remind: async (payload: {
+    student_id: string;
+    billing_month: number;
+    billing_year: number;
+    message?: string;
+  }) => {
+    const res = await apiClient.post<
+      ApiResponse<{ student_id: string; student_name: string }>
+    >('/payments/remind', payload);
     return res.data;
   }
 };

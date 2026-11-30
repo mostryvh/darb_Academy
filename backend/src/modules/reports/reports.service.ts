@@ -24,6 +24,11 @@ export interface ReportViewRow {
   memorized_amount: string | null;
   recited_amount: string | null;
   notes: string | null;
+  is_reviewed: boolean;
+  reviewed_by: string | null;
+  reviewer_name: string | null;
+  reviewed_at: Date | null;
+  student_seen_at: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -41,12 +46,18 @@ const REPORT_SELECT = `
          r.memorized_amount,
          r.recited_amount,
          r.notes,
+         r.is_reviewed,
+         r.reviewed_by,
+         rev.full_name AS reviewer_name,
+         r.reviewed_at,
+         r.student_seen_at,
          r.created_at,
          r.updated_at
   FROM reports r
   INNER JOIN users a ON a.id = r.author_id
   INNER JOIN users t ON t.id = r.target_user_id
   LEFT JOIN student_profiles sp ON sp.user_id = r.target_user_id
+  LEFT JOIN users rev ON rev.id = r.reviewed_by
 `;
 
 async function assertCanAccessReport(
@@ -346,6 +357,59 @@ export async function updateReport(
     targetTable: 'reports',
     targetId: String(reportId),
     details: input
+  });
+
+  return getReportById(actor, reportId);
+}
+
+export async function reviewReport(
+  actor: AuthenticatedUser,
+  reportId: number
+): Promise<ReportViewRow> {
+  const report = await getReportById(actor, reportId);
+
+  if (actor.role === 'Student') {
+    await query(
+      `UPDATE reports
+       SET student_seen_at = COALESCE(student_seen_at, NOW()),
+           updated_at = NOW()
+       WHERE id = $1`,
+      [reportId]
+    );
+  } else if (actor.role === 'Teacher') {
+    if (report.type !== 'Teacher_Eval' || report.target_user_id !== actor.id) {
+      throw new AppError(403, 'لا يمكن للمعلمة اعتماد تقارير الطلاب التي ترفعها بنفسها.');
+    }
+    await query(
+      `UPDATE reports
+       SET is_reviewed = TRUE,
+           reviewed_by = COALESCE(reviewed_by, $1),
+           reviewed_at = COALESCE(reviewed_at, NOW()),
+           updated_at = NOW()
+       WHERE id = $2`,
+      [actor.id, reportId]
+    );
+  } else {
+    if (actor.role === 'Supervisor' && report.author_id === actor.id) {
+      throw new AppError(403, 'لا يمكن اعتماد تقييم قمت بكتابته بنفسك.');
+    }
+    await query(
+      `UPDATE reports
+       SET is_reviewed = TRUE,
+           reviewed_by = $1,
+           reviewed_at = COALESCE(reviewed_at, NOW()),
+           updated_at = NOW()
+       WHERE id = $2`,
+      [actor.id, reportId]
+    );
+  }
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'REPORT_REVIEWED',
+    targetTable: 'reports',
+    targetId: String(reportId),
+    details: { role: actor.role }
   });
 
   return getReportById(actor, reportId);

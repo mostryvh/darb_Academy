@@ -20,5 +20,6 @@ router.put(
   authorizeRoles(['SuperAdmin', 'Supervisor', 'Teacher']),
   reportsController.updateReport
 );
+router.patch('/:id/review', reportsController.reviewReport);
 
 export default router;

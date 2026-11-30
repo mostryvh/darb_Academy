@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   Calendar,
@@ -10,12 +10,14 @@ import {
   FilePlus2,
   FileText,
   GraduationCap,
+  RefreshCw,
   Trash2,
   X
 } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import {
   reportsApi,
+  requestsApi,
   schedulesApi,
   studentsApi,
   usersApi
@@ -33,11 +35,19 @@ import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import {
   APPROVAL_STATUS_LABELS,
+  formatArabicMonth,
+  SESSION_MODE_LABELS,
   SESSION_STATUS_LABELS,
   STATUS_LABELS
 } from '../../components/labels';
+import {
+  getStudentScheduleHeaderSummary,
+  groupSchedulesByBatch
+} from '../../components/scheduleUtils';
 import { DashboardLayout, SidebarNavItem } from '../../layouts/DashboardLayout';
 import { useAuth } from '../auth/AuthContext';
+
+type StudentDetailSection = 'schedules' | 'reports';
 
 const WEEKDAY_OPTIONS = [
   { value: 6, label: 'السبت' },
@@ -49,12 +59,40 @@ const WEEKDAY_OPTIONS = [
   { value: 5, label: 'الجمعة' }
 ] as const;
 
-export function StudentDetailPage() {
+export function StudentDetailPage({
+  initialSection = 'schedules'
+}: {
+  initialSection?: StudentDetailSection;
+}) {
   const { studentId } = useParams<{ studentId: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const [activeSection, setActiveSection] = useState('profile');
+  const viewParam = searchParams.get('view');
+  const [activeSection, setActiveSection] = useState<StudentDetailSection>(
+    viewParam === 'reports' ? 'reports' : initialSection
+  );
+
+  useEffect(() => {
+    if (viewParam === 'reports') {
+      setActiveSection('reports');
+    } else if (viewParam === 'schedules') {
+      setActiveSection('schedules');
+    }
+  }, [viewParam]);
+
+  const switchSection = (sec: StudentDetailSection) => {
+    setActiveSection(sec);
+    const nextParams = new URLSearchParams(searchParams);
+    if (sec === 'reports') {
+      nextParams.set('view', 'reports');
+    } else {
+      nextParams.delete('view');
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
   const [summary, setSummary] = useState<StudentDashboardSummary | null>(null);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
@@ -84,6 +122,11 @@ export function StudentDetailPage() {
   const [repMemorized, setRepMemorized] = useState('');
   const [repRecited, setRepRecited] = useState('');
   const [repNotes, setRepNotes] = useState('');
+
+  // Teacher Circle Change Request Modal
+  const [circleReqOpen, setCircleReqOpen] = useState(false);
+  const [targetCircleId, setTargetCircleId] = useState<number | ''>('');
+  const [circleReqReason, setCircleReqReason] = useState('');
 
   // SuperAdmin Edit Student Modal
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -116,12 +159,13 @@ export function StudentDetailPage() {
       setSchedules(schedulesRes.data.schedules);
       setReports(reportsRes.data.reports);
 
-      if (isAdmin) {
-        const [csRes, teaRes] = await Promise.all([
-          schedulesApi.listCircleSystems(true),
-          usersApi.list({ role: 'Teacher', status: 'Approved', limit: 100 })
-        ]);
+      if (isAdmin || isTeacher) {
+        const csRes = await schedulesApi.listCircleSystems(isAdmin);
         setCircleSystems(csRes.data.circle_systems);
+      }
+
+      if (isAdmin) {
+        const teaRes = await usersApi.list({ role: 'Teacher', status: 'Approved', limit: 100 });
         setTeachers(teaRes.data.users);
       }
     } catch (err) {
@@ -129,17 +173,18 @@ export function StudentDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [studentId, isAdmin]);
+  }, [studentId, isAdmin, isTeacher]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
+  // Silent status update (no slow feedback toast!)
   const handleScheduleStatus = async (id: number, status: SessionStatus) => {
+    setError(null);
     try {
       await schedulesApi.updateScheduleStatus(id, { status });
       setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, status } : s)));
-      setFeedback('تم تحديث حالة الحصة.');
     } catch (err) {
       setError(extractApiErrorMessage(err));
     }
@@ -155,15 +200,11 @@ export function StudentDetailPage() {
     }
   };
 
-  const handleApproveAllPending = async () => {
-    const pendingIds = schedules
-      .filter((s) => s.approval_status === 'Pending')
-      .map((s) => s.id);
-    if (pendingIds.length === 0) return;
-
+  const handleApprovePendingList = async (ids: number[]) => {
+    if (ids.length === 0) return;
     try {
-      await schedulesApi.approveBatchSchedules(pendingIds, 'Approved');
-      setFeedback(`تم اعتماد ${pendingIds.length} موعداً للطالب بنجاح.`);
+      await schedulesApi.approveBatchSchedules(ids, 'Approved');
+      setFeedback(`تم اعتماد ${ids.length} موعداً للطالب بنجاح.`);
       await loadData();
     } catch (err) {
       setError(extractApiErrorMessage(err));
@@ -204,7 +245,9 @@ export function StudentDetailPage() {
       setSchNotes('');
       setFeedback(
         isTeacher
-          ? 'تم إرسال المواعيد بانتظار موافقة الإدارة.'
+          ? res.data.overflow_count && res.data.overflow_count > 0
+            ? `تم إرسال ${res.data.created_count} موعداً للاعتماد (تم فصل ${res.data.overflow_count} موعداً إضافياً في جدول مستقل لعدم تجاوز الحصة الشهرية).`
+            : 'تم إرسال المواعيد بانتظار موافقة الإدارة.'
           : res.message ?? 'تمت إضافة المواعيد بنجاح.'
       );
       await loadData();
@@ -309,79 +352,224 @@ export function StudentDetailPage() {
     }
   };
 
-  const pendingCount = schedules.filter((s) => s.approval_status === 'Pending').length;
+  const handleMarkReportReviewed = async (reportId: number) => {
+    setError(null);
+    try {
+      const res = await reportsApi.review(reportId);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? res.data.report : r)));
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    }
+  };
 
-  const navItems: SidebarNavItem[] = [
-    { id: 'profile', label: 'ملف الطالب والبيانات', icon: <GraduationCap className="w-4 h-4" /> },
-    { id: 'schedules', label: 'جدول المواعيد', icon: <Calendar className="w-4 h-4" />, badgeCount: schedules.length },
-    { id: 'reports', label: 'تقارير التقدم', icon: <FileText className="w-4 h-4" />, badgeCount: reports.length }
-  ];
+  const handleSubmitCircleChange = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!studentId || !targetCircleId) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await requestsApi.create({
+        student_id: studentId,
+        request_type: 'Change_Circle',
+        requested_circle_system_id: Number(targetCircleId),
+        reason: circleReqReason.trim()
+      });
+      setCircleReqOpen(false);
+      setCircleReqReason('');
+      setFeedback('تم إرسال طلب تغيير نظام الحلقة إلى الإدارة للاعتماد.');
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const st = summary?.student;
+  const scheduleBatches = groupSchedulesByBatch(schedules);
+  const scheduleHeader = getStudentScheduleHeaderSummary(
+    schedules,
+    scheduleBatches,
+    summary?.period
+  );
+  const reviewedReportsCount = reports.filter((r) => r.is_reviewed).length;
+  const unreviewedReportsCount = reports.length - reviewedReportsCount;
+
+  // Live quota check for Add Schedule modal
+  const [selYear, selMonth] = schDate.split('-').map(Number);
+  const studentQuota = st?.sessions_per_month ?? null;
+  const monthPrimaryRows = schedules.filter((s) => {
+    const [sy, sm] = s.session_date.split('-').map(Number);
+    return (
+      sy === selYear &&
+      sm === selMonth &&
+      !s.is_overflow &&
+      s.approval_status !== 'Rejected'
+    );
+  });
+  const monthActiveCount = monthPrimaryRows.filter((s) => s.status !== 'Cancelled').length;
+  const monthCancelledCount = monthPrimaryRows.filter((s) => s.status === 'Cancelled').length;
+
+  const navItems: SidebarNavItem[] = [
+    { id: 'schedules', label: 'ملف الطالب والجداول', icon: <GraduationCap className="w-4 h-4" /> },
+    {
+      id: 'reports',
+      label: 'التقارير',
+      icon: <FileText className="w-4 h-4" />,
+      badgeCount: unreviewedReportsCount > 0 ? unreviewedReportsCount : undefined
+    }
+  ];
 
   return (
     <DashboardLayout
       title={st ? `ملف الطالب: ${st.full_name}` : 'ملف الطالب'}
       navItems={navItems}
       activeTab={activeSection}
-      onTabChange={setActiveSection}
+      onTabChange={(id) => switchSection(id as StudentDetailSection)}
     >
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => navigate(backPath)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-xs font-bold hover:border-brand-gold"
-          >
-            <ArrowRight className="w-4 h-4" />
-            <span>العودة إلى لوحة التحكم</span>
-          </button>
-
-          <div className="flex flex-wrap gap-2">
-            {isAdmin && st && (
+        {/* Sticky Student Identity & Summary Header */}
+        <div className="sticky top-[64px] lg:top-0 z-10 -mx-3 sm:-mx-4 lg:-mx-6 px-3 sm:px-4 lg:px-6 py-3 bg-light-bg dark:bg-dark-bg border-b border-light-border dark:border-dark-border space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={openEditStudent}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-brand-gold text-xs font-bold bg-light-surface dark:bg-dark-surface"
+                onClick={() => navigate(backPath)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-xs font-bold hover:border-brand-gold"
               >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>تعديل بيانات الطالب</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+                <span>العودة</span>
               </button>
-            )}
-            {(isAdmin || isTeacher) && st && (
-              <>
+
+              {st && (
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <h2 className="text-base sm:text-lg font-extrabold text-brand-emerald dark:text-dark-text truncate">
+                    {st.full_name}
+                  </h2>
+                  <StatusBadge label={STATUS_LABELS[st.status]} statusKey={st.status} />
+                  {st.circle_system_name && (
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+                      {st.circle_system_name}
+                      {st.session_mode ? ` • ${SESSION_MODE_LABELS[st.session_mode]}` : ''}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {activeSection === 'schedules' ? (
+                <button
+                  type="button"
+                  onClick={() => switchSection('reports')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] border border-brand-gold bg-light-surface dark:bg-dark-surface text-xs font-bold hover:bg-light-subtle dark:hover:bg-dark-subtle"
+                >
+                  {unreviewedReportsCount > 0 && (
+                    <span className="w-2 h-2 rounded-full bg-yellow-400 shrink-0" />
+                  )}
+                  <FileText className="w-3.5 h-3.5 text-brand-gold" />
+                  <span>التقارير</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => switchSection('schedules')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] border border-brand-emerald bg-light-surface dark:bg-dark-surface text-xs font-bold text-brand-emerald dark:text-brand-gold"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>البيانات والجداول</span>
+                </button>
+              )}
+
+              {isTeacher && st && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const available = circleSystems.filter((cs) => cs.id !== st.circle_system_id);
+                    setTargetCircleId(available[0]?.id ?? '');
+                    setCircleReqReason('');
+                    setCircleReqOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-xs font-bold hover:border-brand-gold"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-brand-gold" />
+                  <span>طلب تغيير الحلقة</span>
+                </button>
+              )}
+
+              {isAdmin && st && (
+                <button
+                  type="button"
+                  onClick={openEditStudent}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-xs font-bold hover:border-brand-gold"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>تعديل الطالب</span>
+                </button>
+              )}
+
+              {(isAdmin || isTeacher) && st && activeSection === 'schedules' && (
                 <button
                   type="button"
                   onClick={() => {
                     setSchTotalSessions(st.sessions_per_month ?? 8);
                     setSchModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
                 >
                   <CalendarPlus className="w-4 h-4" />
                   <span>إضافة موعد / جدول</span>
                 </button>
+              )}
+
+              {(isAdmin || isTeacher) && st && activeSection === 'reports' && (
                 <button
                   type="button"
                   onClick={() => openReportModal()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-brand-gold hover:bg-brand-gold-hover text-brand-emerald text-xs font-bold"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-xs font-bold"
                 >
                   <FilePlus2 className="w-4 h-4" />
                   <span>رفع تقرير تقدم</span>
                 </button>
-              </>
-            )}
+              )}
+            </div>
           </div>
+
+          {/* Clean Schedules Summary Strip near student name/schedules header */}
+          {st && activeSection === 'schedules' && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-light-secondary dark:text-dark-secondary pt-1 border-t border-light-border/60 dark:border-dark-border/60">
+              <span>
+                <strong className="text-light-text dark:text-dark-text">إجمالي الجداول:</strong>{' '}
+                {scheduleHeader.total_tables} ({scheduleHeader.total_sessions} حصة)
+              </span>
+              <span>
+                <strong className="text-light-text dark:text-dark-text">الجدول الحالي:</strong>{' '}
+                {scheduleHeader.current_schedule_title}
+              </span>
+              <span>
+                <strong className="text-brand-emerald dark:text-brand-gold">الشهر النشط:</strong>{' '}
+                {scheduleHeader.active_month_label}
+                {st.sessions_per_month
+                  ? ` (${scheduleHeader.active_in_current_month}/${st.sessions_per_month})`
+                  : ''}
+              </span>
+            </div>
+          )}
         </div>
 
         {feedback && (
-          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold">
-            {feedback}
+          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold flex items-center justify-between">
+            <span>{feedback}</span>
+            <button type="button" onClick={() => setFeedback(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
         {error && (
-          <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
-            {error}
+          <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold flex items-center justify-between">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -389,194 +577,283 @@ export function StudentDetailPage() {
           <div className="p-8 text-center text-sm text-light-secondary dark:text-dark-secondary">
             جارٍ تحميل بيانات الطالب...
           </div>
-        ) : (
+        ) : activeSection === 'schedules' ? (
           <>
-            {/* Profile Details Card */}
-            <section className="p-5 rounded-[16px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-xl font-extrabold text-brand-emerald dark:text-dark-text">
-                    {st.full_name}
-                  </h2>
-                  <p className="text-xs text-light-secondary dark:text-dark-secondary mt-0.5">
-                    {st.email} — {st.phone}
-                  </p>
-                </div>
-                <StatusBadge label={STATUS_LABELS[st.status]} statusKey={st.status} />
+            {/* Student Basic Info Card */}
+            <section className="p-5 rounded-[16px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-light-secondary dark:text-dark-secondary">
+                <span>
+                  {st.email} — {st.phone}
+                </span>
+                {st.sessions_per_month && (
+                  <span className="font-bold text-brand-emerald dark:text-brand-gold">
+                    الحصة الشهرية: {st.sessions_per_month} حصص •{' '}
+                    {st.session_mode ? SESSION_MODE_LABELS[st.session_mode] : 'فردي'}
+                  </span>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle">
-                  <span className="text-light-secondary dark:text-dark-secondary block">نظام الحلقات</span>
-                  <strong className="text-sm">{st.circle_system_name ?? 'غير محدد'}</strong>
+                  <span className="text-light-secondary dark:text-dark-secondary block">
+                    نظام الحلقات
+                  </span>
+                  <strong className="text-sm">
+                    {st.circle_system_name ?? 'غير محدد'}
+                    {st.session_mode ? ` (${SESSION_MODE_LABELS[st.session_mode]})` : ''}
+                  </strong>
                 </div>
                 <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle">
-                  <span className="text-light-secondary dark:text-dark-secondary block">المعلمة المسؤولة</span>
+                  <span className="text-light-secondary dark:text-dark-secondary block">
+                    المعلمة المسؤولة
+                  </span>
                   <strong className="text-sm">{st.teacher_name ?? 'غير معيّنة'}</strong>
                 </div>
                 <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle">
-                  <span className="text-light-secondary dark:text-dark-secondary block">هاتف ولي الأمر</span>
+                  <span className="text-light-secondary dark:text-dark-secondary block">
+                    هاتف ولي الأمر
+                  </span>
                   <strong className="text-sm">{st.guardian_phone}</strong>
                 </div>
                 <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle">
-                  <span className="text-light-secondary dark:text-dark-secondary block">المستوى الحالي</span>
+                  <span className="text-light-secondary dark:text-dark-secondary block">
+                    المستوى الحالي
+                  </span>
                   <strong className="text-sm">{st.current_level ?? 'مبتدئ'}</strong>
                 </div>
               </div>
             </section>
 
-            {/* Student Schedules Table */}
-            <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-[14px] p-4 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-extrabold">
-                  جدول حصص الطالب ({schedules.length})
-                </h3>
-                {(isAdmin || isSupervisor) && pendingCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleApproveAllPending()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-brand-emerald text-white text-xs font-bold"
+            {/* Separate Schedule Tables (Newest First, Max 4 Visible Rows + Internal Scroll) */}
+            {scheduleBatches.length === 0 ? (
+              <section className="p-8 text-center rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-sm text-light-secondary dark:text-dark-secondary">
+                لا توجد حصص مسجلة لهذا الطالب.
+              </section>
+            ) : (
+              <div className="space-y-4">
+                {scheduleBatches.map((batch) => (
+                  <section
+                    key={batch.batch_id}
+                    className={`bg-light-surface dark:bg-dark-surface border rounded-[14px] p-4 sm:p-5 space-y-3 ${
+                      batch.is_overflow
+                        ? 'border-brand-gold'
+                        : 'border-light-border dark:border-dark-border'
+                    }`}
                   >
-                    <CheckCheck className="w-4 h-4" />
-                    <span>اعتماد جميع المواعيد المعلقة ({pendingCount})</span>
-                  </button>
-                )}
-              </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm sm:text-base font-extrabold">{batch.title}</h3>
+                          {batch.is_overflow && (
+                            <span className="text-[11px] font-bold text-brand-gold-hover dark:text-brand-gold">
+                              (جدول منفصل إضافي)
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-light-secondary dark:text-dark-secondary mt-0.5">
+                          {batch.month_label}
+                        </p>
+                      </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[660px] text-right text-sm">
-                  <thead className="bg-light-subtle dark:bg-dark-subtle border-y border-light-border dark:border-dark-border text-xs">
-                    <tr>
-                      <th className="py-2.5 px-3">التاريخ والوقت</th>
-                      <th className="py-2.5 px-3">المعلمة</th>
-                      <th className="py-2.5 px-3">حالة الحصة</th>
-                      <th className="py-2.5 px-3">اعتماد الإدارة</th>
-                      <th className="py-2.5 px-3">تأكيد الطالب</th>
-                      <th className="py-2.5 px-3">إجراءات</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-light-border dark:divide-dark-border">
-                    {schedules.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-6 text-center text-light-secondary dark:text-dark-secondary">
-                          لا توجد حصص مسجلة لهذا الطالب.
-                        </td>
-                      </tr>
-                    ) : (
-                      schedules.map((s) => (
-                        <tr key={s.id}>
-                          <td className="py-2.5 px-3 text-xs font-bold">
-                            {s.session_date} — {s.start_time.slice(0, 5)}
-                          </td>
-                          <td className="py-2.5 px-3 text-xs">{s.teacher_name}</td>
-                          <td className="py-2.5 px-3">
-                            <StatusBadge
-                              label={SESSION_STATUS_LABELS[s.status]}
-                              statusKey={s.status}
-                            />
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <StatusBadge
-                              label={APPROVAL_STATUS_LABELS[s.approval_status]}
-                              statusKey={s.approval_status}
-                            />
-                          </td>
-                          <td className="py-2.5 px-3 text-xs">
-                            {s.student_confirmed ? (
-                              <StatusBadge label="مؤكد من الطالب" variant="approved" />
-                            ) : (
-                              <span className="text-light-secondary dark:text-dark-secondary">—</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {(isAdmin || isTeacher) && (
-                                <select
-                                  value={s.status}
-                                  onChange={(e) =>
-                                    void handleScheduleStatus(s.id, e.target.value as SessionStatus)
-                                  }
-                                  className="px-2 py-1 rounded-[8px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-xs"
-                                >
-                                  <option value="Scheduled">مجدولة</option>
-                                  <option value="Completed">مكتملة</option>
-                                  <option value="Absent">غائب</option>
-                                  <option value="Cancelled">ملغاة</option>
-                                </select>
-                              )}
-                              {(isAdmin || isSupervisor) && s.approval_status === 'Pending' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleApproval(s.id, 'Approved')}
-                                    className="p-1.5 rounded-[8px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark"
-                                    title="اعتماد"
-                                  >
-                                    <Check className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleApproval(s.id, 'Rejected')}
-                                    className="p-1.5 rounded-[8px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark"
-                                    title="رفض"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                </>
-                              )}
-                              {isAdmin && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteSchedule(s.id)}
-                                  className="p-1.5 rounded-[8px] text-status-alert-text dark:text-status-alert-text-dark hover:bg-status-alert-bg dark:hover:bg-status-alert-bg-dark"
-                                  title="حذف"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+                      {(isAdmin || isSupervisor) && batch.pending_ids.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleApprovePendingList(batch.pending_ids)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-brand-emerald text-white text-xs font-bold"
+                        >
+                          <CheckCheck className="w-4 h-4" />
+                          <span>اعتماد المواعيد المعلقة</span>
+                        </button>
+                      )}
+                    </div>
 
-            {/* Student Progress Reports */}
-            <section className="space-y-3">
-              <h3 className="text-base font-extrabold">تقارير تقدم الطالب ({reports.length})</h3>
-              {reports.length === 0 ? (
-                <div className="p-6 text-center rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-sm text-light-secondary dark:text-dark-secondary">
-                  لا توجد تقارير تقدم لهذا الطالب بعد.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {reports.map((rep) => (
+                    {/* 4-row vertical scroll container inside each schedule table */}
+                    <div className="overflow-x-auto overflow-y-auto max-h-[246px] rounded-[10px] border border-light-border dark:border-dark-border">
+                      <table className="w-full min-w-[660px] text-right text-sm">
+                        <thead className="sticky top-0 z-10 bg-light-subtle dark:bg-dark-subtle border-b border-light-border dark:border-dark-border text-xs">
+                          <tr>
+                            <th className="py-2.5 px-3">التاريخ والوقت</th>
+                            <th className="py-2.5 px-3">المعلمة</th>
+                            <th className="py-2.5 px-3">حالة الحصة</th>
+                            <th className="py-2.5 px-3">اعتماد الإدارة</th>
+                            <th className="py-2.5 px-3">تأكيد الطالب</th>
+                            <th className="py-2.5 px-3">إجراءات</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-light-border dark:divide-dark-border">
+                          {batch.schedules.map((s) => (
+                            <tr key={s.id}>
+                              <td className="py-2.5 px-3 text-xs font-bold whitespace-nowrap">
+                                {s.session_date} — {s.start_time.slice(0, 5)}
+                              </td>
+                              <td className="py-2.5 px-3 text-xs">{s.teacher_name}</td>
+                              <td className="py-2.5 px-3">
+                                <StatusBadge
+                                  label={SESSION_STATUS_LABELS[s.status]}
+                                  statusKey={s.status}
+                                />
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <StatusBadge
+                                  label={APPROVAL_STATUS_LABELS[s.approval_status]}
+                                  statusKey={s.approval_status}
+                                />
+                              </td>
+                              <td className="py-2.5 px-3 text-xs">
+                                {s.student_confirmed ? (
+                                  <StatusBadge label="مؤكد من الطالب" variant="approved" />
+                                ) : (
+                                  <span className="text-light-secondary dark:text-dark-secondary">
+                                    —
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {(isAdmin || isTeacher) && (
+                                    <select
+                                      value={s.status}
+                                      onChange={(e) =>
+                                        void handleScheduleStatus(
+                                          s.id,
+                                          e.target.value as SessionStatus
+                                        )
+                                      }
+                                      className="px-2 py-1 rounded-[8px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-xs"
+                                    >
+                                      <option value="Scheduled">مجدولة</option>
+                                      <option value="Completed">مكتملة</option>
+                                      <option value="Absent">غائب</option>
+                                      <option value="Cancelled">ملغاة</option>
+                                    </select>
+                                  )}
+                                  {(isAdmin || isSupervisor) && s.approval_status === 'Pending' && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleApproval(s.id, 'Approved')}
+                                        className="p-1.5 rounded-[8px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark"
+                                        title="اعتماد"
+                                      >
+                                        <Check className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleApproval(s.id, 'Rejected')}
+                                        className="p-1.5 rounded-[8px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark"
+                                        title="رفض"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteSchedule(s.id)}
+                                      className="p-1.5 rounded-[8px] text-status-alert-text dark:text-status-alert-text-dark hover:bg-status-alert-bg dark:hover:bg-status-alert-bg-dark"
+                                      title="حذف"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          /* Dedicated Reports View */
+          <section className="space-y-4">
+            {/* Clean Reports Summary Bar */}
+            <div className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-base font-extrabold">تقارير تقدم الطالب</h3>
+              <div className="flex flex-wrap items-center gap-4 text-xs font-bold">
+                <span>إجمالي التقارير: {reports.length}</span>
+                <span className="text-status-approved-text dark:text-status-approved-text-dark">
+                  تم الاطلاع / معتمد: {reviewedReportsCount}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-status-pending-text dark:text-status-pending-text-dark">
+                  {unreviewedReportsCount > 0 && (
+                    <span className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0" />
+                  )}
+                  <span>بانتظار الاطلاع: {unreviewedReportsCount}</span>
+                </span>
+              </div>
+            </div>
+
+            {reports.length === 0 ? (
+              <div className="p-8 text-center rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-sm text-light-secondary dark:text-dark-secondary">
+                لا توجد تقارير تقدم لهذا الطالب بعد.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {reports.map((rep) => {
+                  const isUnreviewed = !rep.is_reviewed;
+                  return (
                     <div
                       key={rep.id}
-                      className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2"
+                      className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2.5 ${
+                        isUnreviewed
+                          ? 'border-brand-gold'
+                          : 'border-light-border dark:border-dark-border'
+                      }`}
                     >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold">بواسطة: {rep.author_name}</span>
-                        {(isAdmin || rep.author_id === user?.id) && (
-                          <button
-                            type="button"
-                            onClick={() => openReportModal(rep)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-[8px] border border-light-border dark:border-dark-border font-bold"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                            <span>تعديل</span>
-                          </button>
-                        )}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          {isUnreviewed && (
+                            <span
+                              className="w-2.5 h-2.5 rounded-full bg-yellow-400 shrink-0"
+                              title="لم يتم الاطلاع بعد"
+                            />
+                          )}
+                          <span className="font-bold">بواسطة: {rep.author_name}</span>
+                          <span className="text-light-secondary dark:text-dark-secondary">
+                            ({new Date(rep.created_at).toLocaleDateString('ar-EG')})
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {(isAdmin || isSupervisor) && isUnreviewed && (
+                            <button
+                              type="button"
+                              onClick={() => void handleMarkReportReviewed(rep.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-brand-emerald hover:bg-brand-emerald-hover text-white font-bold"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>تم الاطلاع / اعتماد</span>
+                            </button>
+                          )}
+                          {!isUnreviewed && (
+                            <span className="text-[11px] font-bold text-status-approved-text dark:text-status-approved-text-dark">
+                              تم الاطلاع ✓
+                            </span>
+                          )}
+                          {(isAdmin || rep.author_id === user?.id) && (
+                            <button
+                              type="button"
+                              onClick={() => openReportModal(rep)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[8px] border border-light-border dark:border-dark-border font-bold"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>تعديل</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-2 text-xs">
-                        <StatusBadge label={`حضور: ${rep.attendance_count}`} variant="approved" />
-                        {rep.absence_count > 0 && (
-                          <StatusBadge label={`غياب: ${rep.absence_count}`} variant="alert" />
-                        )}
+
+                      <div className="flex flex-wrap gap-3 text-xs text-light-secondary dark:text-dark-secondary">
+                        <span>الحضور: {rep.attendance_count}</span>
+                        <span>الغياب: {rep.absence_count}</span>
                       </div>
+
                       {rep.memorized_amount && (
                         <p className="text-xs">
                           <strong>الحفظ:</strong> {rep.memorized_amount}
@@ -588,16 +865,16 @@ export function StudentDetailPage() {
                         </p>
                       )}
                       {rep.notes && (
-                        <p className="text-xs text-light-secondary dark:text-dark-secondary">
+                        <p className="text-xs text-light-secondary dark:text-dark-secondary bg-light-subtle dark:bg-dark-subtle p-2.5 rounded-[8px]">
                           {rep.notes}
                         </p>
                       )}
                     </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         )}
       </div>
 
@@ -608,6 +885,31 @@ export function StudentDetailPage() {
         title={`إضافة موعد / جدول: ${st?.full_name ?? ''}`}
       >
         <form onSubmit={(e) => void handleCreateSchedule(e)} className="space-y-3.5">
+          {studentQuota && selYear && selMonth && (
+            <div
+              className={`p-2.5 rounded-[10px] text-xs font-semibold ${
+                monthActiveCount >= studentQuota
+                  ? 'bg-status-pending-bg dark:bg-status-pending-bg-dark text-status-pending-text dark:text-status-pending-text-dark'
+                  : 'bg-light-subtle dark:bg-dark-subtle text-light-text dark:text-dark-text'
+              }`}
+            >
+              {monthActiveCount >= studentQuota ? (
+                <span>
+                  تم استيفاء الحصة الشهرية ({monthActiveCount}/{studentQuota}) في{' '}
+                  {formatArabicMonth(selMonth, selYear)}. سيتم وضع الحصص الإضافية في جدول مستقل.
+                </span>
+              ) : (
+                <span>
+                  الحصة الشهرية في {formatArabicMonth(selMonth, selYear)}: {monthActiveCount} من{' '}
+                  {studentQuota}
+                  {monthCancelledCount > 0
+                    ? ` (توجد ${monthCancelledCount} حصة ملغاة تتيح التعويض ضمن الباقة)`
+                    : ''}
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-2 p-1 rounded-[10px] bg-light-subtle dark:bg-dark-subtle">
             <button
               type="button"
@@ -625,7 +927,7 @@ export function StudentDetailPage() {
                 schMode === 'batch' ? 'bg-brand-emerald text-white' : ''
               }`}
             >
-              جدول دفعة
+              جدول دفعة (مستقل)
             </button>
           </div>
 
@@ -735,6 +1037,67 @@ export function StudentDetailPage() {
               className="px-4 py-2 rounded-[10px] bg-brand-emerald text-white text-xs font-bold"
             >
               حفظ
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Teacher Request Circle Change Modal */}
+      <Modal
+        isOpen={circleReqOpen}
+        onClose={() => setCircleReqOpen(false)}
+        title={`طلب تغيير نظام الحلقة للطالب: ${st?.full_name ?? ''}`}
+      >
+        <form onSubmit={(e) => void handleSubmitCircleChange(e)} className="space-y-3.5">
+          <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle text-xs">
+            <strong>النظام الحالي:</strong> {st?.circle_system_name ?? 'غير محدد'}
+            {st?.sessions_per_month ? ` (${st.sessions_per_month} حصص/شهر` : ''}
+            {st?.session_mode ? ` — ${SESSION_MODE_LABELS[st.session_mode]})` : st?.sessions_per_month ? ')' : ''}
+          </div>
+          <div>
+            <label className="block text-xs font-bold mb-1">نظام الحلقة الجديد المطلوب</label>
+            <select
+              required
+              value={targetCircleId}
+              onChange={(e) => setTargetCircleId(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
+            >
+              <option value="">اختر النظام الجديد...</option>
+              {circleSystems
+                .filter((cs) => cs.id !== st?.circle_system_id)
+                .map((cs) => (
+                  <option key={cs.id} value={cs.id}>
+                    {cs.name} — {cs.sessions_per_month} حصص/شهر ({SESSION_MODE_LABELS[cs.session_mode]})
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-bold mb-1">السبب (للموافقة الإدارية)</label>
+            <textarea
+              rows={3}
+              required
+              minLength={3}
+              value={circleReqReason}
+              onChange={(e) => setCircleReqReason(e.target.value)}
+              placeholder="وضح سبب طلب تغيير نظام الحلقة..."
+              className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCircleReqOpen(false)}
+              className="px-4 py-2 rounded-[10px] border border-light-border dark:border-dark-border text-xs font-bold"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-4 py-2 rounded-[10px] bg-brand-emerald text-white text-xs font-bold disabled:opacity-60"
+            >
+              إرسال الطلب للإدارة
             </button>
           </div>
         </form>
@@ -886,7 +1249,7 @@ export function StudentDetailPage() {
                 <option value="">غير محدد</option>
                 {circleSystems.map((cs) => (
                   <option key={cs.id} value={cs.id}>
-                    {cs.name}
+                    {cs.name} ({cs.sessions_per_month} • {SESSION_MODE_LABELS[cs.session_mode]})
                   </option>
                 ))}
               </select>

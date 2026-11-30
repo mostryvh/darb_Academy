@@ -2,6 +2,7 @@ import {
   AccountStatus,
   AudienceType,
   ComplaintStatus,
+  PaymentStatus,
   RequestStatus,
   RequestType,
   ScheduleApprovalStatus,
@@ -32,7 +33,8 @@ export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
 
 export const REQUEST_TYPE_LABELS: Record<RequestType, string> = {
   Add_Student: 'إضافة طالب',
-  Remove_Student: 'إزالة طالب'
+  Remove_Student: 'إزالة طالب',
+  Change_Circle: 'تغيير نظام الحلقة'
 };
 
 export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = {
@@ -64,3 +66,29 @@ export const APPROVAL_STATUS_LABELS: Record<ScheduleApprovalStatus, string> = {
   Approved: 'معتمد',
   Rejected: 'مرفوض'
 };
+
+export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
+  Pending: 'قيد المراجعة',
+  Approved: 'معتمد (وصل التحويل)',
+  Rejected: 'مرفوض / يحتاج تعديل'
+};
+
+export const ARABIC_MONTH_NAMES: Record<number, string> = {
+  1: 'يناير',
+  2: 'فبراير',
+  3: 'مارس',
+  4: 'أبريل',
+  5: 'مايو',
+  6: 'يونيو',
+  7: 'يوليو',
+  8: 'أغسطس',
+  9: 'سبتمبر',
+  10: 'أكتوبر',
+  11: 'نوفمبر',
+  12: 'ديسمبر'
+};
+
+export function formatArabicMonth(month: number, year?: number): string {
+  const name = ARABIC_MONTH_NAMES[month] ?? String(month);
+  return year ? `شهر ${name} ${year}` : `شهر ${name}`;
+}

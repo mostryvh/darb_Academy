@@ -20,6 +20,7 @@ import requestsRoutes from './modules/requests/requests.routes';
 import complaintsRoutes from './modules/complaints/complaints.routes';
 import notificationsRoutes from './modules/notifications/notifications.routes';
 import announcementsRoutes from './modules/announcements/announcements.routes';
+import paymentsRoutes from './modules/payments/payments.routes';
 
 export const app = express();
 
@@ -45,6 +46,7 @@ app.use(urlEncodedBodyParser);
 
 const uploadsRoot = path.resolve(process.cwd(), 'uploads');
 fs.mkdirSync(path.join(uploadsRoot, 'announcements'), { recursive: true });
+fs.mkdirSync(path.join(uploadsRoot, 'payments'), { recursive: true });
 app.use(
   '/uploads',
   (_req, res, next) => {
@@ -90,6 +92,7 @@ app.use('/api/v1/requests', requestsRoutes);
 app.use('/api/v1/complaints', complaintsRoutes);
 app.use('/api/v1/notifications', notificationsRoutes);
 app.use('/api/v1/announcements', announcementsRoutes);
+app.use('/api/v1/payments', paymentsRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

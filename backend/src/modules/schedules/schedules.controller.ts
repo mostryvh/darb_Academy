@@ -131,12 +131,18 @@ export async function createSchedule(
     const body = createScheduleSchema.parse(req.body);
     const result = await schedulesService.createSchedule(req.user, body);
 
+    let message =
+      result.created_count > 1
+        ? `تم إضافة ${result.created_count} موعداً في جدول منفصل بنجاح.`
+        : 'تم إضافة الموعد بنجاح.';
+
+    if (result.overflow_count > 0) {
+      message = `تم إضافة ${result.created_count} موعداً (تم فصل ${result.overflow_count} موعداً في جدول إضافي مستقل بعد استيفاء الحصة الشهرية).`;
+    }
+
     res.status(201).json({
       success: true,
-      message:
-        result.created_count > 1
-          ? `تم إضافة ${result.created_count} موعداً في الجدول بنجاح.`
-          : 'تم إضافة الموعد بنجاح.',
+      message,
       data: result
     });
   } catch (error) {

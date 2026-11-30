@@ -175,3 +175,21 @@ export async function markAllAsRead(userId: string): Promise<number> {
   );
   return result.rowCount ?? 0;
 }
+
+export async function deleteNotification(userId: string, notificationId: number): Promise<void> {
+  const result = await query(
+    `DELETE FROM notifications WHERE id = $1 AND user_id = $2`,
+    [notificationId, userId]
+  );
+  if ((result.rowCount ?? 0) === 0) {
+    throw new AppError(404, 'الإشعار غير موجود.');
+  }
+}
+
+export async function clearAllNotifications(userId: string): Promise<number> {
+  const result = await query(
+    `DELETE FROM notifications WHERE user_id = $1`,
+    [userId]
+  );
+  return result.rowCount ?? 0;
+}

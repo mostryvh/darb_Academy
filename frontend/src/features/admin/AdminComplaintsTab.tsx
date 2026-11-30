@@ -9,7 +9,13 @@ import { COMPLAINT_STATUS_LABELS, ROLE_LABELS } from '../../components/labels';
 
 type TargetRoleFilter = '' | 'SuperAdmin' | 'Teacher' | 'Supervisor' | 'Student';
 
-export function AdminComplaintsTab({ onChanged }: { onChanged: () => void }) {
+export function AdminComplaintsTab({
+  onChanged,
+  highlightId
+}: {
+  onChanged: () => void;
+  highlightId?: string | null;
+}) {
   const [complaints, setComplaints] = useState<ComplaintItem[]>([]);
   const [targetRole, setTargetRole] = useState<TargetRoleFilter>('');
   const [loading, setLoading] = useState(true);
@@ -151,7 +157,11 @@ export function AdminComplaintsTab({ onChanged }: { onChanged: () => void }) {
           complaints.map((c) => (
             <div
               key={c.id}
-              className="p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border space-y-2.5"
+              className={`p-4 rounded-[14px] bg-light-surface dark:bg-dark-surface border space-y-2.5 ${
+                highlightId && String(c.id) === highlightId
+                  ? 'border-brand-gold ring-2 ring-brand-gold/40'
+                  : 'border-light-border dark:border-dark-border'
+              }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">

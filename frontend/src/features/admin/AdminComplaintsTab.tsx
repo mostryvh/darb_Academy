@@ -5,6 +5,7 @@ import { complaintsApi } from '../../api/endpoints';
 import { ComplaintItem } from '../../api/types';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
+import { SuccessBanner } from '../../components/SuccessBanner';
 import { COMPLAINT_STATUS_LABELS, ROLE_LABELS } from '../../components/labels';
 
 type TargetRoleFilter = '' | 'SuperAdmin' | 'Teacher' | 'Supervisor' | 'Student';
@@ -107,11 +108,7 @@ export function AdminComplaintsTab({
 
   return (
     <div className="space-y-4">
-      {feedback && (
-        <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold">
-          {feedback}
-        </div>
-      )}
+      <SuccessBanner message={feedback} onDismiss={() => setFeedback(null)} />
       {error && (
         <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
           {error}

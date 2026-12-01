@@ -4,6 +4,7 @@ import { extractApiErrorMessage } from '../../api/client';
 import { requestsApi } from '../../api/endpoints';
 import { RequestStatus, TeacherRequestItem } from '../../api/types';
 import { StatusBadge } from '../../components/StatusBadge';
+import { SuccessBanner } from '../../components/SuccessBanner';
 import { REQUEST_STATUS_LABELS, REQUEST_TYPE_LABELS, SESSION_MODE_LABELS } from '../../components/labels';
 
 export function AdminRequestsTab({ onReviewed }: { onReviewed: () => void }) {
@@ -48,11 +49,7 @@ export function AdminRequestsTab({ onReviewed }: { onReviewed: () => void }) {
 
   return (
     <div className="space-y-4">
-      {feedback && (
-        <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold">
-          {feedback}
-        </div>
-      )}
+      <SuccessBanner message={feedback} onDismiss={() => setFeedback(null)} />
       {error && (
         <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
           {error}

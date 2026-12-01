@@ -25,6 +25,8 @@ import {
   StudentDashboardSummary,
   StudentDirectoryEntry,
   StudentRecord,
+  TeacherAttendanceLog,
+  TeacherAttendanceStatus,
   TeacherRequestItem,
   UserDetails,
   UserRole,
@@ -115,6 +117,7 @@ export const usersApi = {
     circle_system_id?: number;
     teacher_id?: string | null;
     current_level?: string;
+    can_delete_users?: boolean;
   }) => {
     const res = await apiClient.post<ApiResponse<{ user: UserSummary }>>('/users', payload);
     return res.data;
@@ -154,6 +157,7 @@ export const usersApi = {
       circle_system_id: number | null;
       teacher_id: string | null;
       current_level: string;
+      can_delete_users: boolean;
     }>
   ) => {
     const res = await apiClient.patch<ApiResponse<{ user: UserDetails }>>(
@@ -364,7 +368,13 @@ export const studentsApi = {
 };
 
 export const reportsApi = {
-  list: async (params?: { type?: ReportType; target_user_id?: string; author_id?: string }) => {
+  list: async (params?: {
+    type?: ReportType;
+    target_user_id?: string;
+    author_id?: string;
+    circle_system_id?: number;
+    search?: string;
+  }) => {
     const res = await apiClient.get<ApiResponse<{ reports: ReportItem[] }>>('/reports', {
       params
     });
@@ -376,6 +386,9 @@ export const reportsApi = {
     target_user_id: string;
     attendance_count?: number;
     absence_count?: number;
+    makeup_count?: number;
+    absences_covered?: boolean | null;
+    performance_level?: string | null;
     memorized_amount?: string;
     recited_amount?: string;
     notes?: string;
@@ -389,6 +402,9 @@ export const reportsApi = {
     payload: {
       attendance_count?: number;
       absence_count?: number;
+      makeup_count?: number;
+      absences_covered?: boolean | null;
+      performance_level?: string | null;
       memorized_amount?: string | null;
       recited_amount?: string | null;
       notes?: string | null;
@@ -400,6 +416,58 @@ export const reportsApi = {
 
   review: async (id: number) => {
     const res = await apiClient.patch<ApiResponse<{ report: ReportItem }>>(`/reports/${id}/review`);
+    return res.data;
+  },
+
+  listTeacherAttendance: async (params?: {
+    teacher_id?: string;
+    status?: TeacherAttendanceStatus;
+  }) => {
+    const res = await apiClient.get<ApiResponse<{ logs: TeacherAttendanceLog[] }>>(
+      '/reports/teacher-attendance',
+      { params }
+    );
+    return res.data;
+  },
+
+  createTeacherAttendance: async (payload: {
+    teacher_id: string;
+    session_date: string;
+    status: TeacherAttendanceStatus;
+    makeup_provided?: boolean;
+    makeup_date?: string | null;
+    makeup_notes?: string | null;
+    notes?: string | null;
+  }) => {
+    const res = await apiClient.post<ApiResponse<{ log: TeacherAttendanceLog }>>(
+      '/reports/teacher-attendance',
+      payload
+    );
+    return res.data;
+  },
+
+  updateTeacherAttendance: async (
+    logId: number,
+    payload: {
+      session_date?: string;
+      status?: TeacherAttendanceStatus;
+      makeup_provided?: boolean;
+      makeup_date?: string | null;
+      makeup_notes?: string | null;
+      notes?: string | null;
+    }
+  ) => {
+    const res = await apiClient.patch<ApiResponse<{ log: TeacherAttendanceLog }>>(
+      `/reports/teacher-attendance/${logId}`,
+      payload
+    );
+    return res.data;
+  },
+
+  deleteTeacherAttendance: async (logId: number) => {
+    const res = await apiClient.delete<ApiResponse<Record<string, never>>>(
+      `/reports/teacher-attendance/${logId}`
+    );
     return res.data;
   }
 };

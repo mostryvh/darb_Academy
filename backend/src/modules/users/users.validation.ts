@@ -35,7 +35,8 @@ export const createUserSchema = z
     guardian_phone: z.string().trim().regex(phoneRegex).optional(),
     circle_system_id: z.coerce.number().int().positive().optional(),
     teacher_id: z.string().uuid().nullable().optional(),
-    current_level: z.string().trim().max(150).optional()
+    current_level: z.string().trim().max(150).optional(),
+    can_delete_users: z.boolean().optional()
   })
   .superRefine((data, ctx) => {
     if (data.role === 'Student') {
@@ -83,7 +84,8 @@ export const updateUserSchema = z.object({
   guardian_phone: z.string().trim().regex(phoneRegex, 'رقم هاتف ولي الأمر غير صالح.').optional(),
   circle_system_id: z.coerce.number().int().positive().nullable().optional(),
   teacher_id: z.string().uuid('معرف المعلمة غير صالح.').nullable().optional(),
-  current_level: z.string().trim().max(150).optional()
+  current_level: z.string().trim().max(150).optional(),
+  can_delete_users: z.boolean().optional()
 });
 
 export const assignSupervisorTeacherSchema = z.object({

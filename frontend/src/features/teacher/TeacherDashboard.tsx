@@ -48,6 +48,7 @@ import {
 } from '../../components/AttachmentPreviewModal';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
+import { SuccessBanner } from '../../components/SuccessBanner';
 import {
   AUDIENCE_LABELS,
   COMPLAINT_STATUS_LABELS,
@@ -423,9 +424,6 @@ export function TeacherDashboard() {
   const selectedReqStudent = studentsDirectory.find((s) => s.id === reqStudentId);
 
   const reviewedReportsCount = reports.filter((r) => r.is_reviewed).length;
-  const unreviewedEvalCount = reports.filter(
-    (r) => r.type === 'Teacher_Eval' && r.target_user_id === user?.id && !r.is_reviewed
-  ).length;
 
   const selectedSingleSchStudent = students.find((s) => s.id === schStudentId);
 
@@ -433,20 +431,17 @@ export function TeacherDashboard() {
     {
       id: 'students',
       label: 'طلابي حسب الحلقات',
-      icon: <Users className="w-4 h-4" />,
-      badgeCount: students.length
+      icon: <Users className="w-4 h-4" />
     },
     {
       id: 'schedules',
       label: 'جدول الحصص',
-      icon: <Calendar className="w-4 h-4" />,
-      badgeCount: scheduledCount
+      icon: <Calendar className="w-4 h-4" />
     },
     {
       id: 'reports',
       label: 'تقارير الطلاب',
-      icon: <FileText className="w-4 h-4" />,
-      badgeCount: unreviewedEvalCount > 0 ? unreviewedEvalCount : undefined
+      icon: <FileText className="w-4 h-4" />
     },
     {
       id: 'requests',
@@ -469,14 +464,7 @@ export function TeacherDashboard() {
       onTabChange={handleTabChange}
     >
       <div className="space-y-5">
-        {feedback && (
-          <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold flex items-center justify-between">
-            <span>{feedback}</span>
-            <button type="button" onClick={() => setFeedback(null)}>
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+        <SuccessBanner message={feedback} onDismiss={() => setFeedback(null)} />
         {error && (
           <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold flex items-center justify-between">
             <span>{error}</span>

@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { getClient, query } from '../../config/db';
 import { env } from '../../config/env';
+import { isProtectedOwnerEmail } from '../../config/owner';
 import { sendOtpEmail } from '../../config/mailer';
 import { AccountStatus, UserRole } from '../../middlewares/authenticateJWT';
 import { AppError } from '../../middlewares/errorHandler';
@@ -27,6 +28,8 @@ export interface SafeUser {
   age: number | null;
   status: AccountStatus;
   is_verified: boolean;
+  can_delete_users?: boolean;
+  is_primary_owner?: boolean;
   created_at: Date;
 }
 
@@ -35,6 +38,7 @@ interface UserAuthRow extends SafeUser {
   otp_code: string | null;
   otp_expires_at: Date | null;
   otp_attempts: number;
+  can_delete_users?: boolean;
 }
 
 interface StudentProfileDetailsRow {
@@ -61,6 +65,7 @@ function safeCompareOtp(provided: string, expected: string): boolean {
 }
 
 function toSafeUser(row: UserAuthRow): SafeUser {
+  const isPrimaryOwner = isProtectedOwnerEmail(row.email);
   return {
     id: row.id,
     full_name: row.full_name,
@@ -71,6 +76,9 @@ function toSafeUser(row: UserAuthRow): SafeUser {
     age: row.age,
     status: row.status,
     is_verified: row.is_verified,
+    can_delete_users:
+      isPrimaryOwner || (row.role === 'SuperAdmin' && Boolean(row.can_delete_users)),
+    is_primary_owner: isPrimaryOwner,
     created_at: row.created_at
   };
 }
@@ -236,7 +244,7 @@ export async function resendOtp(input: ResendOtpInput): Promise<void> {
 export async function login(input: LoginInput): Promise<{ token: string; user: SafeUser }> {
   const result = await query<UserAuthRow>(
     `SELECT id, full_name, email, phone, password_hash, role, gender, age, status,
-            otp_code, otp_expires_at, otp_attempts, is_verified, created_at
+            otp_code, otp_expires_at, otp_attempts, is_verified, can_delete_users, created_at
      FROM users
      WHERE LOWER(email) = LOWER($1) OR phone = $1
      LIMIT 1`,
@@ -293,7 +301,7 @@ export async function getMe(
   userId: string
 ): Promise<SafeUser & { student_profile?: StudentProfileDetailsRow | null }> {
   const userResult = await query<SafeUser>(
-    `SELECT id, full_name, email, phone, role, gender, age, status, is_verified, created_at
+    `SELECT id, full_name, email, phone, role, gender, age, status, is_verified, can_delete_users, created_at
      FROM users
      WHERE id = $1
      LIMIT 1`,
@@ -304,7 +312,14 @@ export async function getMe(
     throw new AppError(404, 'المستخدم غير موجود.');
   }
 
-  const user = userResult.rows[0];
+  const rawUser = userResult.rows[0];
+  const isPrimaryOwner = isProtectedOwnerEmail(rawUser.email);
+  const user: SafeUser = {
+    ...rawUser,
+    can_delete_users:
+      isPrimaryOwner || (rawUser.role === 'SuperAdmin' && Boolean(rawUser.can_delete_users)),
+    is_primary_owner: isPrimaryOwner
+  };
 
   if (user.role !== 'Student') {
     return user;

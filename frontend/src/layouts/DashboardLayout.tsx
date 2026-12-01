@@ -10,7 +10,6 @@ export interface SidebarNavItem {
   id: string;
   label: string;
   icon: ReactNode;
-  badgeCount?: number;
 }
 
 interface DashboardLayoutProps {
@@ -104,11 +103,6 @@ export function DashboardLayout({
                 {item.icon}
                 <span>{item.label}</span>
               </span>
-              {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-brand-gold text-brand-emerald">
-                  {item.badgeCount}
-                </span>
-              )}
             </button>
           );
         })}

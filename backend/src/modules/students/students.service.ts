@@ -1,5 +1,6 @@
 import bcrypt from 'bcrypt';
 import { getClient, query } from '../../config/db';
+import { isProtectedOwnerEmail } from '../../config/owner';
 import { AccountStatus, AuthenticatedUser } from '../../middlewares/authenticateJWT';
 import { writeAuditLog } from '../../middlewares/auditLogger';
 import { AppError } from '../../middlewares/errorHandler';
@@ -409,6 +410,10 @@ export async function updateStudentFull(
     }
 
     const current = currentRes.rows[0];
+
+    if (input.email && isProtectedOwnerEmail(input.email)) {
+      throw new AppError(403, 'لا يمكن استخدام البريد الإلكتروني للمالك الرئيسي.');
+    }
 
     if (input.email || input.phone) {
       const conflict = await client.query<{ id: string }>(

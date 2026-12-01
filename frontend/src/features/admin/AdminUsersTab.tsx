@@ -1,6 +1,19 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, Edit3, Eye, EyeOff, Plus, Search, ShieldOff, Trash2, UserCheck, X } from 'lucide-react';
+import {
+  Check,
+  Edit3,
+  Eye,
+  EyeOff,
+  Lock,
+  Plus,
+  Search,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  UserCheck,
+  X
+} from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import { studentsApi, usersApi } from '../../api/endpoints';
 import {
@@ -13,7 +26,9 @@ import {
 } from '../../api/types';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
+import { SuccessBanner } from '../../components/SuccessBanner';
 import { ROLE_LABELS, STATUS_LABELS } from '../../components/labels';
+import { PROTECTED_OWNER_EMAIL, isProtectedOwnerEmail } from '../../config/owner';
 import { useAuth } from '../auth/AuthContext';
 
 interface AdminUsersTabProps {
@@ -29,6 +44,13 @@ export function AdminUsersTab({
 }: AdminUsersTabProps) {
   const navigate = useNavigate();
   const { user: currentUser } = useAuth();
+  const isCurrentPrimaryOwner = Boolean(
+    currentUser &&
+      (currentUser.is_primary_owner || isProtectedOwnerEmail(currentUser.email))
+  );
+  const currentCanDeleteUsers =
+    isCurrentPrimaryOwner || Boolean(currentUser?.can_delete_users);
+
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [teachers, setTeachers] = useState<UserSummary[]>([]);
   const [supervisors, setSupervisors] = useState<UserSummary[]>([]);
@@ -67,6 +89,7 @@ export function AdminUsersTab({
   const [newGuardianPhone, setNewGuardianPhone] = useState('');
   const [newCircleId, setNewCircleId] = useState<number | ''>('');
   const [newTeacherId, setNewTeacherId] = useState('');
+  const [newCanDeleteUsers, setNewCanDeleteUsers] = useState(false);
 
   // Edit User / Student Modal
   const [editTarget, setEditTarget] = useState<UserDetails | null>(null);
@@ -81,6 +104,7 @@ export function AdminUsersTab({
   const [editCircleId, setEditCircleId] = useState<number | ''>('');
   const [editTeacherId, setEditTeacherId] = useState('');
   const [editCurrentLevel, setEditCurrentLevel] = useState('');
+  const [editCanDeleteUsers, setEditCanDeleteUsers] = useState(false);
 
   // Supervisor-Teacher Linking Modal
   const [linkModalSup, setLinkModalSup] = useState<UserDetails | null>(null);
@@ -213,6 +237,9 @@ export function AdminUsersTab({
         role: newRole,
         gender: newGender,
         age: newAge ? Number(newAge) : undefined,
+        ...(isCurrentPrimaryOwner && newRole === 'SuperAdmin'
+          ? { can_delete_users: newCanDeleteUsers }
+          : {}),
         ...(newRole === 'Student'
           ? {
               guardian_phone: newGuardianPhone.trim(),
@@ -229,6 +256,7 @@ export function AdminUsersTab({
       setShowNewPassword(false);
       setNewAge('');
       setNewGuardianPhone('');
+      setNewCanDeleteUsers(false);
       setFeedback('تم إنشاء الحساب واعتماده بنجاح.');
       await loadData();
       onDataChanged();
@@ -241,6 +269,10 @@ export function AdminUsersTab({
 
   const openEditModal = async (u: UserSummary) => {
     setError(null);
+    if (!isCurrentPrimaryOwner && (isProtectedOwnerEmail(u.email) || u.role === 'SuperAdmin')) {
+      setError('فقط المالك الرئيسي للموقع يمكنه تعديل حسابات السوبر أدمن.');
+      return;
+    }
     try {
       const res = await usersApi.getById(u.id);
       const full = res.data.user;
@@ -256,6 +288,7 @@ export function AdminUsersTab({
       setEditCircleId(full.student_profile?.circle_system_id ?? '');
       setEditTeacherId(full.student_profile?.teacher_id ?? '');
       setEditCurrentLevel(full.student_profile?.current_level ?? 'مبتدئ');
+      setEditCanDeleteUsers(Boolean(full.can_delete_users));
     } catch (err) {
       setError(extractApiErrorMessage(err));
     }
@@ -269,6 +302,7 @@ export function AdminUsersTab({
 
     try {
       const optionalPassword = editPassword.trim() ? editPassword : undefined;
+      const targetIsOwner = isProtectedOwnerEmail(editTarget.email);
 
       if (editTarget.role === 'Student' && editRole === 'Student') {
         await studentsApi.updateFull(editTarget.id, {
@@ -285,11 +319,13 @@ export function AdminUsersTab({
       } else {
         await usersApi.update(editTarget.id, {
           full_name: editFullName.trim(),
-          email: editEmail.trim(),
+          ...(targetIsOwner ? {} : { email: editEmail.trim() }),
           phone: editPhone.trim(),
           ...(optionalPassword ? { password: optionalPassword } : {}),
-          role: editRole,
-          status: editStatus,
+          ...(targetIsOwner ? {} : { role: editRole, status: editStatus }),
+          ...(isCurrentPrimaryOwner && !targetIsOwner && editRole === 'SuperAdmin'
+            ? { can_delete_users: editCanDeleteUsers }
+            : {}),
           ...(editRole === 'Student'
             ? {
                 guardian_phone: editGuardianPhone.trim() || undefined,
@@ -365,17 +401,31 @@ export function AdminUsersTab({
 
   return (
     <div className="space-y-4">
-      {feedback && (
-        <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold flex items-center justify-between">
-          <span>{feedback}</span>
-          <button type="button" onClick={() => setFeedback(null)}>
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      <SuccessBanner message={feedback} onDismiss={() => setFeedback(null)} />
       {error && (
         <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
           {error}
+        </div>
+      )}
+
+      {!isCurrentPrimaryOwner && (
+        <div className="p-3 rounded-[12px] bg-light-subtle dark:bg-dark-subtle border border-brand-gold text-xs flex items-start gap-2">
+          <Lock className="w-4 h-4 text-brand-emerald dark:text-brand-gold shrink-0 mt-0.5" />
+          <div>
+            {currentCanDeleteUsers ? (
+              <span>
+                أنت مسجل بصلاحية <strong>أدمن فرعي (مع إذن حذف المستخدمين)</strong>. يمكنك حذف
+                الطلاب والمعلمات والمشرفات، بينما يبقى حساب المالك الرئيسي ({PROTECTED_OWNER_EMAIL})
+                وترقية/تعديل السوبر أدمن حصراً للمالك الرئيسي.
+              </span>
+            ) : (
+              <span>
+                أنت مسجل بصلاحية <strong>أدمن فرعي مقيد</strong>: لا يمكنك تعديل حساب المالك الرئيسي (
+                {PROTECTED_OWNER_EMAIL}) أو منح/تعديل صلاحيات السوبر أدمن أو حذف الطلاب والمعلمات
+                والمشرفات بدون إذن صريح من المالك الرئيسي.
+              </span>
+            )}
+          </div>
         </div>
       )}
 
@@ -420,6 +470,8 @@ export function AdminUsersTab({
           onClick={() => {
             setNewCircleId(circleSystems[0]?.id ?? '');
             setShowNewPassword(false);
+            setNewRole('Student');
+            setNewCanDeleteUsers(false);
             setCreateOpen(true);
           }}
           className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-sm font-bold transition-colors"
@@ -456,108 +508,155 @@ export function AdminUsersTab({
                   </td>
                 </tr>
               ) : (
-                users.map((u) => (
-                  <tr key={u.id} className="hover:bg-light-subtle/50 dark:hover:bg-dark-subtle/50">
-                    <td className="py-3 px-4 font-bold">
-                      {u.role === 'Student' ? (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/admin/students/${u.id}`)}
-                          className="text-right text-brand-emerald dark:text-brand-gold hover:underline font-extrabold"
-                        >
-                          {u.full_name}
-                        </button>
-                      ) : (
-                        <div>{u.full_name}</div>
-                      )}
-                      {!u.is_verified && (
-                        <span className="block text-[11px] font-semibold text-status-alert-text dark:text-status-alert-text-dark">
-                          لم يؤكد البريد بعد
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-xs text-light-secondary dark:text-dark-secondary">
-                      <div>{u.email}</div>
-                      <div>{u.phone}</div>
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-xs">{ROLE_LABELS[u.role]}</td>
-                    <td className="py-3 px-4">
-                      <StatusBadge label={STATUS_LABELS[u.status]} statusKey={u.status} />
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {u.status === 'Pending' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => void openApproveModal(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>اعتماد</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setRejectTarget(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                              <span>رفض</span>
-                            </button>
-                          </>
-                        )}
-                        {u.role === 'Student' && (
+                users.map((u) => {
+                  const targetIsOwner =
+                    Boolean(u.is_primary_owner) || isProtectedOwnerEmail(u.email);
+                  const targetIsSuperAdmin = u.role === 'SuperAdmin';
+                  const canEditTarget =
+                    isCurrentPrimaryOwner || (!targetIsOwner && !targetIsSuperAdmin);
+                  const canDeleteTarget =
+                    u.id !== currentUser?.id &&
+                    !targetIsOwner &&
+                    (!targetIsSuperAdmin || isCurrentPrimaryOwner) &&
+                    currentCanDeleteUsers;
+
+                  return (
+                    <tr key={u.id} className="hover:bg-light-subtle/50 dark:hover:bg-dark-subtle/50">
+                      <td className="py-3 px-4 font-bold">
+                        {u.role === 'Student' ? (
                           <button
                             type="button"
                             onClick={() => navigate(`/admin/students/${u.id}`)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-brand-emerald/40 dark:border-brand-gold/40 text-xs font-bold text-brand-emerald dark:text-brand-gold"
+                            className="text-right text-brand-emerald dark:text-brand-gold hover:underline font-extrabold"
                           >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>الملف</span>
+                            {u.full_name}
                           </button>
+                        ) : (
+                          <div>{u.full_name}</div>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void openEditModal(u)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-semibold hover:border-brand-gold"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>تعديل</span>
-                        </button>
-                        {u.role === 'Supervisor' && (
-                          <button
-                            type="button"
-                            onClick={() => void openSupervisorLinkModal(u)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-brand-gold text-xs font-semibold text-brand-gold-hover dark:text-brand-gold"
+                        {targetIsOwner && (
+                          <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-light-subtle dark:bg-dark-subtle border border-brand-gold text-brand-emerald dark:text-brand-gold">
+                            <Lock className="w-3 h-3" />
+                            <span>المالك الرئيسي (محمي)</span>
+                          </span>
+                        )}
+                        {!targetIsOwner && targetIsSuperAdmin && (
+                          <span
+                            className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                              u.can_delete_users
+                                ? 'bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark'
+                                : 'bg-light-subtle dark:bg-dark-subtle text-light-secondary dark:text-dark-secondary'
+                            }`}
                           >
-                            <UserCheck className="w-3.5 h-3.5" />
-                            <span>ربط معلمات</span>
-                          </button>
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>
+                              {u.can_delete_users ? 'حذف بإذن المالك: مفعّل' : 'حذف المستخدمين: مقيد'}
+                            </span>
+                          </span>
                         )}
-                        {u.status === 'Approved' && u.role !== 'SuperAdmin' && (
-                          <button
-                            type="button"
-                            onClick={() => void handleDeactivate(u)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-xs font-semibold text-status-pending-text dark:text-status-pending-text-dark hover:bg-status-pending-bg dark:hover:bg-status-pending-bg-dark"
-                          >
-                            <ShieldOff className="w-3.5 h-3.5" />
-                            <span>تعطيل</span>
-                          </button>
+                        {!u.is_verified && (
+                          <span className="block text-[11px] font-semibold text-status-alert-text dark:text-status-alert-text-dark">
+                            لم يؤكد البريد بعد
+                          </span>
                         )}
-                        {u.id !== currentUser?.id && (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(u)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-xs font-semibold text-status-alert-text dark:text-status-alert-text-dark hover:bg-status-alert-bg dark:hover:bg-status-alert-bg-dark"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>حذف</span>
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td className="py-3 px-4 text-xs text-light-secondary dark:text-dark-secondary">
+                        <div>{u.email}</div>
+                        <div>{u.phone}</div>
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-xs">{ROLE_LABELS[u.role]}</td>
+                      <td className="py-3 px-4">
+                        <StatusBadge label={STATUS_LABELS[u.status]} statusKey={u.status} />
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {u.status === 'Pending' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void openApproveModal(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>اعتماد</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRejectTarget(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>رفض</span>
+                              </button>
+                            </>
+                          )}
+                          {u.role === 'Student' && (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/admin/students/${u.id}`)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-brand-emerald/40 dark:border-brand-gold/40 text-xs font-bold text-brand-emerald dark:text-brand-gold"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>الملف</span>
+                            </button>
+                          )}
+                          {canEditTarget && (
+                            <button
+                              type="button"
+                              onClick={() => void openEditModal(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-light-border dark:border-dark-border bg-light-subtle dark:bg-dark-subtle text-xs font-semibold hover:border-brand-gold"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>تعديل</span>
+                            </button>
+                          )}
+                          {u.role === 'Supervisor' && (
+                            <button
+                              type="button"
+                              onClick={() => void openSupervisorLinkModal(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-brand-gold text-xs font-semibold text-brand-gold-hover dark:text-brand-gold"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>ربط معلمات</span>
+                            </button>
+                          )}
+                          {u.status === 'Approved' && !targetIsSuperAdmin && !targetIsOwner && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeactivate(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-xs font-semibold text-status-pending-text dark:text-status-pending-text-dark hover:bg-status-pending-bg dark:hover:bg-status-pending-bg-dark"
+                            >
+                              <ShieldOff className="w-3.5 h-3.5" />
+                              <span>تعطيل</span>
+                            </button>
+                          )}
+                          {canDeleteTarget && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-xs font-semibold text-status-alert-text dark:text-status-alert-text-dark hover:bg-status-alert-bg dark:hover:bg-status-alert-bg-dark"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف</span>
+                            </button>
+                          )}
+                          {!canDeleteTarget &&
+                            !targetIsOwner &&
+                            !targetIsSuperAdmin &&
+                            !currentCanDeleteUsers && (
+                              <span
+                                title="الحذف يتطلب إذن المالك الرئيسي"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-[8px] text-[11px] font-semibold text-light-secondary dark:text-dark-secondary bg-light-subtle dark:bg-dark-subtle"
+                              >
+                                <Lock className="w-3 h-3" />
+                                <span>حذف مقيد</span>
+                              </span>
+                            )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -737,16 +836,32 @@ export function AdminUsersTab({
               <label className="block text-xs font-bold mb-1">الدور</label>
               <select
                 value={newRole}
-                onChange={(e) => setNewRole(e.target.value as UserRole)}
+                onChange={(e) => {
+                  const role = e.target.value as UserRole;
+                  setNewRole(role);
+                  if (role !== 'SuperAdmin') setNewCanDeleteUsers(false);
+                }}
                 className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
               >
                 <option value="Student">طالب</option>
                 <option value="Teacher">معلمة</option>
                 <option value="Supervisor">مشرفة</option>
-                <option value="SuperAdmin">سوبر أدمن</option>
+                {isCurrentPrimaryOwner && <option value="SuperAdmin">سوبر أدمن</option>}
               </select>
             </div>
           </div>
+
+          {isCurrentPrimaryOwner && newRole === 'SuperAdmin' && (
+            <label className="flex items-center gap-2 p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-brand-gold text-xs font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newCanDeleteUsers}
+                onChange={(e) => setNewCanDeleteUsers(e.target.checked)}
+                className="w-4 h-4 accent-brand-emerald"
+              />
+              <span>منح صلاحية حذف الطلاب والمعلمات والمشرفات (إذن صريح من المالك الرئيسي)</span>
+            </label>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -906,10 +1021,16 @@ export function AdminUsersTab({
                 <input
                   type="email"
                   required
+                  disabled={isProtectedOwnerEmail(editTarget.email)}
                   value={editEmail}
                   onChange={(e) => setEditEmail(e.target.value)}
-                  className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
+                  className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm disabled:opacity-60"
                 />
+                {isProtectedOwnerEmail(editTarget.email) && (
+                  <p className="text-[11px] text-light-secondary dark:text-dark-secondary mt-1">
+                    بريد المالك الرئيسي محمي ولا يمكن تغييره.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1">رقم الهاتف</label>
@@ -952,21 +1073,27 @@ export function AdminUsersTab({
                 <label className="block text-xs font-bold mb-1">الدور</label>
                 <select
                   value={editRole}
-                  onChange={(e) => setEditRole(e.target.value as UserRole)}
-                  className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
+                  disabled={isProtectedOwnerEmail(editTarget.email)}
+                  onChange={(e) => {
+                    const role = e.target.value as UserRole;
+                    setEditRole(role);
+                    if (role !== 'SuperAdmin') setEditCanDeleteUsers(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm disabled:opacity-60"
                 >
                   <option value="Student">طالب</option>
                   <option value="Teacher">معلمة</option>
                   <option value="Supervisor">مشرفة</option>
-                  <option value="SuperAdmin">سوبر أدمن</option>
+                  {isCurrentPrimaryOwner && <option value="SuperAdmin">سوبر أدمن</option>}
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1">الحالة</label>
                 <select
                   value={editStatus}
+                  disabled={isProtectedOwnerEmail(editTarget.email)}
                   onChange={(e) => setEditStatus(e.target.value as AccountStatus)}
-                  className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm"
+                  className="w-full px-3 py-2 rounded-[10px] border border-light-border dark:border-dark-border bg-light-bg dark:bg-dark-bg text-sm disabled:opacity-60"
                 >
                   <option value="Approved">معتمد</option>
                   <option value="Pending">قيد المراجعة</option>
@@ -974,6 +1101,20 @@ export function AdminUsersTab({
                 </select>
               </div>
             </div>
+
+            {isCurrentPrimaryOwner &&
+              !isProtectedOwnerEmail(editTarget.email) &&
+              editRole === 'SuperAdmin' && (
+                <label className="flex items-center gap-2 p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle border border-brand-gold text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editCanDeleteUsers}
+                    onChange={(e) => setEditCanDeleteUsers(e.target.checked)}
+                    className="w-4 h-4 accent-brand-emerald"
+                  />
+                  <span>منح صلاحية حذف الطلاب والمعلمات والمشرفات (إذن صريح من المالك الرئيسي)</span>
+                </label>
+              )}
 
             {editRole === 'Student' && (
               <div className="p-3 rounded-[10px] bg-light-subtle dark:bg-dark-subtle space-y-2.5">

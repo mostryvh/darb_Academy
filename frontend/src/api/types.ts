@@ -39,6 +39,8 @@ export interface UserSummary {
   age: number | null;
   status: AccountStatus;
   is_verified: boolean;
+  can_delete_users?: boolean;
+  is_primary_owner?: boolean;
   created_at: string;
   updated_at?: string;
   student_profile?: StudentProfile | null;
@@ -162,16 +164,45 @@ export interface ComplaintTargetOption {
   role: UserRole;
 }
 
+export type TeacherAttendanceStatus = 'Present' | 'Absent';
+
+export interface TeacherAttendanceLog {
+  id: number;
+  teacher_id: string;
+  teacher_name: string;
+  supervisor_id: string;
+  supervisor_name: string;
+  session_date: string;
+  status: TeacherAttendanceStatus;
+  makeup_provided: boolean;
+  makeup_date: string | null;
+  makeup_notes: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ReportItem {
   id: number;
   type: ReportType;
   author_id: string;
   author_name: string;
+  author_phone?: string | null;
+  author_email?: string | null;
   target_user_id: string;
   target_user_name: string;
   target_user_role: UserRole;
+  target_user_phone?: string | null;
+  target_user_email?: string | null;
+  target_circle_system_id?: number | null;
+  target_circle_system_name?: string | null;
   attendance_count: number;
   absence_count: number;
+  makeup_count: number;
+  absences_covered: boolean | null;
+  performance_level: string | null;
+  student_count_snapshot: number | null;
+  circle_systems_summary: string | null;
   memorized_amount: string | null;
   recited_amount: string | null;
   notes: string | null;

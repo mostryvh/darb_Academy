@@ -30,6 +30,7 @@ CREATE TABLE users (
     otp_expires_at TIMESTAMPTZ,
     otp_attempts INT NOT NULL DEFAULT 0,
     is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    can_delete_users BOOLEAN NOT NULL DEFAULT FALSE,
     fcm_token TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

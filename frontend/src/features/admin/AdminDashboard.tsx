@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import {
   complaintsApi,
-  paymentsApi,
   requestsApi,
   schedulesApi,
   usersApi
@@ -61,8 +60,7 @@ export function AdminDashboard() {
     totalUsers: 0,
     pendingUsers: 0,
     pendingRequests: 0,
-    openComplaints: 0,
-    pendingPayments: 0
+    openComplaints: 0
   });
 
   useEffect(() => {
@@ -82,20 +80,18 @@ export function AdminDashboard() {
 
   const loadSummary = useCallback(async () => {
     try {
-      const [allUsersRes, pendingRes, reqRes, compRes, csRes, payRes] = await Promise.all([
+      const [allUsersRes, pendingRes, reqRes, compRes, csRes] = await Promise.all([
         usersApi.list({ limit: 1 }),
         usersApi.list({ status: 'Pending', limit: 1 }),
         requestsApi.list({ status: 'Pending' }),
         complaintsApi.list({ status: 'Open' }),
-        schedulesApi.listCircleSystems(true),
-        paymentsApi.list()
+        schedulesApi.listCircleSystems(true)
       ]);
       setStats({
         totalUsers: allUsersRes.data.pagination.total,
         pendingUsers: pendingRes.data.pagination.total,
         pendingRequests: reqRes.data.requests.length,
-        openComplaints: compRes.data.complaints.length,
-        pendingPayments: payRes.data.counts.pending_count
+        openComplaints: compRes.data.complaints.length
       });
       setCircleSystems(csRes.data.circle_systems);
     } catch {
@@ -111,28 +107,24 @@ export function AdminDashboard() {
     {
       id: 'overview',
       label: 'الطلبات المعلقة والملخص',
-      icon: <LayoutDashboard className="w-4 h-4" />,
-      badgeCount: stats.pendingUsers
+      icon: <LayoutDashboard className="w-4 h-4" />
     },
     { id: 'users', label: 'المستخدمون والطلاب', icon: <Users className="w-4 h-4" /> },
     { id: 'schedules', label: 'الحلقات والجداول', icon: <Calendar className="w-4 h-4" /> },
     {
       id: 'requests',
       label: 'طلبات المعلمات',
-      icon: <ClipboardList className="w-4 h-4" />,
-      badgeCount: stats.pendingRequests
+      icon: <ClipboardList className="w-4 h-4" />
     },
     {
       id: 'payments',
       label: 'المدفوعات',
-      icon: <CreditCard className="w-4 h-4" />,
-      badgeCount: stats.pendingPayments
+      icon: <CreditCard className="w-4 h-4" />
     },
     {
       id: 'complaints',
       label: 'بوابة الشكاوى',
-      icon: <MessageSquareWarning className="w-4 h-4" />,
-      badgeCount: stats.openComplaints
+      icon: <MessageSquareWarning className="w-4 h-4" />
     },
     { id: 'announcements', label: 'الإعلانات الموجهة', icon: <Megaphone className="w-4 h-4" /> },
     { id: 'reports', label: 'التقارير', icon: <FileText className="w-4 h-4" /> }

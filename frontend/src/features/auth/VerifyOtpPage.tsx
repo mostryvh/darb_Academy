@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { CheckCircle2, MailCheck, RefreshCw } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import { authApi } from '../../api/endpoints';
+import { SuccessBanner } from '../../components/SuccessBanner';
 
 export function VerifyOtpPage() {
   const location = useLocation();
@@ -91,11 +92,11 @@ export function VerifyOtpPage() {
                 {errorMessage}
               </div>
             )}
-            {infoMessage && (
-              <div className="mb-4 p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-semibold">
-                {infoMessage}
-              </div>
-            )}
+            <SuccessBanner
+              message={infoMessage}
+              onDismiss={() => setInfoMessage(null)}
+              className="mb-4"
+            />
 
             <form onSubmit={(e) => void handleVerify(e)} className="space-y-4">
               <div>

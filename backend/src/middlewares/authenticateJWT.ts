@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from 'express';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import { query } from '../config/db';
 import { env } from '../config/env';
+import { isProtectedOwnerEmail } from '../config/owner';
 import { AppError } from './errorHandler';
 
 export type UserRole = 'SuperAdmin' | 'Supervisor' | 'Teacher' | 'Student';
@@ -14,6 +15,8 @@ export interface AuthenticatedUser {
   role: UserRole;
   status: AccountStatus;
   isVerified: boolean;
+  canDeleteUsers: boolean;
+  isPrimaryOwner: boolean;
 }
 
 declare global {
@@ -36,6 +39,7 @@ interface DbAuthUserRow {
   role: UserRole;
   status: AccountStatus;
   is_verified: boolean;
+  can_delete_users: boolean;
 }
 
 async function loadAuthenticatedUser(token: string): Promise<AuthenticatedUser> {
@@ -51,7 +55,7 @@ async function loadAuthenticatedUser(token: string): Promise<AuthenticatedUser> 
   }
 
   const result = await query<DbAuthUserRow>(
-    `SELECT id, full_name, email, role, status, is_verified
+    `SELECT id, full_name, email, role, status, is_verified, can_delete_users
      FROM users
      WHERE id = $1
      LIMIT 1`,
@@ -63,13 +67,16 @@ async function loadAuthenticatedUser(token: string): Promise<AuthenticatedUser> 
   }
 
   const userRow = result.rows[0];
+  const isPrimaryOwner = isProtectedOwnerEmail(userRow.email);
   return {
     id: userRow.id,
     fullName: userRow.full_name,
     email: userRow.email,
     role: userRow.role,
     status: userRow.status,
-    isVerified: userRow.is_verified
+    isVerified: userRow.is_verified,
+    canDeleteUsers: isPrimaryOwner || (userRow.role === 'SuperAdmin' && Boolean(userRow.can_delete_users)),
+    isPrimaryOwner
   };
 }
 

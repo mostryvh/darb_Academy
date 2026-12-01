@@ -1,6 +1,7 @@
 import bcrypt from 'bcrypt';
 import '../src/config/env';
-import { closeDatabasePool, pool } from '../src/config/db';
+import { closeDatabasePool, ensureSchemaUpdates, pool } from '../src/config/db';
+import { PROTECTED_OWNER_EMAIL } from '../src/config/owner';
 
 interface CircleSystemRow {
   id: number;
@@ -51,49 +52,91 @@ async function verifyCircleSystems(): Promise<void> {
 }
 
 async function seedSuperAdmin(): Promise<void> {
-  const adminEmail = process.env.SEED_ADMIN_EMAIL?.trim() || 'admin@darb-academy.com';
+  const adminEmail = process.env.SEED_ADMIN_EMAIL?.trim() || PROTECTED_OWNER_EMAIL;
   const adminPhone = process.env.SEED_ADMIN_PHONE?.trim() || '01000000000';
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD?.trim() || 'DarbAdmin@2026';
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD?.trim() || 'Darbacademy3';
   const adminName = process.env.SEED_ADMIN_NAME?.trim() || 'مدير النظام - أكاديمية درب القرآن';
 
   const existing = await pool.query<SeedUserRow>(
     `SELECT id, full_name, email, phone, role, status, is_verified
      FROM users
-     WHERE email = $1 OR phone = $2
+     WHERE LOWER(email) = LOWER($1)
      LIMIT 1`,
-    [adminEmail, adminPhone]
+    [adminEmail]
   );
+
+  const passwordHash = await bcrypt.hash(adminPassword, 12);
 
   if (existing.rows.length > 0) {
     const user = existing.rows[0];
+    await pool.query(
+      `UPDATE users
+       SET password_hash = $1,
+           role = 'SuperAdmin',
+           status = 'Approved',
+           is_verified = TRUE,
+           can_delete_users = TRUE,
+           updated_at = NOW()
+       WHERE id = $2`,
+      [passwordHash, user.id]
+    );
     console.info(
-      `ℹ️ SuperAdmin already exists: ${user.email} (${user.phone}) | role=${user.role} | status=${user.status}`
+      `✅ Synced primary owner SuperAdmin account: ${user.email} (${user.phone}) | role=SuperAdmin | status=Approved`
     );
     return;
   }
 
-  const passwordHash = await bcrypt.hash(adminPassword, 12);
+  const legacyAdmin = await pool.query<SeedUserRow>(
+    `SELECT id, full_name, email, phone, role, status, is_verified
+     FROM users
+     WHERE LOWER(email) = 'admin@darb-academy.com'
+     LIMIT 1`
+  );
+
+  if (legacyAdmin.rows.length > 0) {
+    const legacy = legacyAdmin.rows[0];
+    const updated = await pool.query<SeedUserRow>(
+      `UPDATE users
+       SET email = $1,
+           password_hash = $2,
+           role = 'SuperAdmin',
+           status = 'Approved',
+           is_verified = TRUE,
+           can_delete_users = TRUE,
+           updated_at = NOW()
+       WHERE id = $3
+       RETURNING id, full_name, email, phone, role, status, is_verified`,
+      [adminEmail, passwordHash, legacy.id]
+    );
+    const created = updated.rows[0];
+    console.info('✅ Migrated seeded SuperAdmin account to primary owner:');
+    console.info(`   - ID:       ${created.id}`);
+    console.info(`   - Email:    ${created.email}`);
+    console.info(`   - Phone:    ${created.phone}`);
+    console.info(`   - Role:     ${created.role} | Status: ${created.status}`);
+    return;
+  }
 
   const inserted = await pool.query<SeedUserRow>(
     `INSERT INTO users (
-       full_name, email, phone, password_hash, role, gender, age, status, is_verified
+       full_name, email, phone, password_hash, role, gender, age, status, is_verified, can_delete_users
      )
-     VALUES ($1, $2, $3, $4, 'SuperAdmin', 'Male', 30, 'Approved', TRUE)
+     VALUES ($1, $2, $3, $4, 'SuperAdmin', 'Male', 30, 'Approved', TRUE, TRUE)
      RETURNING id, full_name, email, phone, role, status, is_verified`,
     [adminName, adminEmail, adminPhone, passwordHash]
   );
 
   const created = inserted.rows[0];
-  console.info('✅ Seeded default SuperAdmin account:');
+  console.info('✅ Seeded default SuperAdmin primary owner account:');
   console.info(`   - ID:       ${created.id}`);
   console.info(`   - Email:    ${created.email}`);
   console.info(`   - Phone:    ${created.phone}`);
-  console.info(`   - Password: ${adminPassword}`);
   console.info(`   - Role:     ${created.role} | Status: ${created.status}`);
 }
 
 async function runSeed(): Promise<void> {
   console.info('🌱 Starting Darb Academy database seed & verification...');
+  await ensureSchemaUpdates();
   await verifyCircleSystems();
   await seedSuperAdmin();
   console.info('🎉 Database seed completed successfully.');

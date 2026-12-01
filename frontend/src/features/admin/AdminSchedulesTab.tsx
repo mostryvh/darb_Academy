@@ -13,6 +13,7 @@ import {
   UserSummary
 } from '../../api/types';
 import { Modal } from '../../components/Modal';
+import { SuccessBanner } from '../../components/SuccessBanner';
 import { SESSION_MODE_LABELS, formatArabicMonth } from '../../components/labels';
 import { groupSchedulesByStudent } from '../../components/scheduleUtils';
 
@@ -233,11 +234,7 @@ export function AdminSchedulesTab({
 
   return (
     <div className="space-y-6">
-      {feedback && (
-        <div className="p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold">
-          {feedback}
-        </div>
-      )}
+      <SuccessBanner message={feedback} onDismiss={() => setFeedback(null)} />
       {error && (
         <div className="p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
           {error}
@@ -267,7 +264,7 @@ export function AdminSchedulesTab({
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold">{cs.name}</span>
-                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-brand-gold text-brand-emerald">
+                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-brand-emerald dark:text-brand-gold">
                     {cs.sessions_per_month} حلقة
                   </span>
                 </div>

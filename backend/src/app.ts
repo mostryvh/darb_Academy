@@ -3,7 +3,7 @@ import path from 'path';
 import express, { Request, Response } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
-import { allowedOrigins, isProduction } from './config/env';
+import { isOriginAllowed, isProduction } from './config/env';
 import { checkDatabaseConnection } from './config/db';
 import {
   jsonBodyParser,
@@ -28,15 +28,19 @@ app.set('trust proxy', 1);
 app.use(helmet());
 
 app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-        return;
-      }
-      callback(new Error('Not allowed by CORS'));
-    },
-    credentials: true
+  cors((req, callback) => {
+    const originHeader = req.headers.origin;
+    const forwardedHost = Array.isArray(req.headers['x-forwarded-host'])
+      ? req.headers['x-forwarded-host'][0]
+      : req.headers['x-forwarded-host'];
+    const requestHost = forwardedHost ?? req.headers.host;
+
+    if (isOriginAllowed(originHeader, requestHost)) {
+      callback(null, { origin: true, credentials: true });
+      return;
+    }
+
+    callback(new Error('Not allowed by CORS'));
   })
 );
 

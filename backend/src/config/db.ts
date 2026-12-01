@@ -1,5 +1,6 @@
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { env } from './env';
+import { PROTECTED_OWNER_EMAIL } from './owner';
 
 const requiresSsl =
   env.DATABASE_URL.includes('sslmode=require') ||
@@ -56,6 +57,18 @@ export async function checkDatabaseConnection(): Promise<DatabaseHealthResult> {
 }
 
 export async function ensureSchemaUpdates(): Promise<void> {
+  await pool.query(`
+    ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS can_delete_users BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+
+  await pool.query(
+    `UPDATE users
+     SET can_delete_users = TRUE
+     WHERE LOWER(email) = LOWER($1) AND can_delete_users = FALSE`,
+    [PROTECTED_OWNER_EMAIL]
+  );
+
   await pool.query(`
     ALTER TABLE circle_systems
       ADD COLUMN IF NOT EXISTS session_mode VARCHAR(20) NOT NULL DEFAULT 'Individual';
@@ -172,7 +185,33 @@ export async function ensureSchemaUpdates(): Promise<void> {
       ADD COLUMN IF NOT EXISTS is_reviewed BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
       ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ,
-      ADD COLUMN IF NOT EXISTS student_seen_at TIMESTAMPTZ;
+      ADD COLUMN IF NOT EXISTS student_seen_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS makeup_count INT NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS absences_covered BOOLEAN,
+      ADD COLUMN IF NOT EXISTS performance_level VARCHAR(50),
+      ADD COLUMN IF NOT EXISTS student_count_snapshot INT,
+      ADD COLUMN IF NOT EXISTS circle_systems_summary TEXT;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS teacher_attendance_logs (
+      id SERIAL PRIMARY KEY,
+      teacher_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      supervisor_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      session_date DATE NOT NULL,
+      status VARCHAR(20) NOT NULL CHECK (status IN ('Present', 'Absent')),
+      makeup_provided BOOLEAN NOT NULL DEFAULT FALSE,
+      makeup_date DATE,
+      makeup_notes TEXT,
+      notes TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_teacher_attendance_teacher_date
+      ON teacher_attendance_logs(teacher_id, session_date DESC);
   `);
 
   await pool.query(`

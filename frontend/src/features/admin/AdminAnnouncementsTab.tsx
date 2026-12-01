@@ -9,6 +9,7 @@ import {
   formatAttachmentSize,
   PreviewAttachmentData
 } from '../../components/AttachmentPreviewModal';
+import { SuccessBanner } from '../../components/SuccessBanner';
 import { AUDIENCE_LABELS } from '../../components/labels';
 
 export function AdminAnnouncementsTab({ highlightId }: { highlightId?: string | null }) {
@@ -113,11 +114,7 @@ export function AdminAnnouncementsTab({ highlightId }: { highlightId?: string | 
           <h2 className="text-base font-extrabold">نشر إعلان موجه</h2>
         </div>
 
-        {feedback && (
-          <div className="mb-3 p-3 rounded-[10px] bg-status-approved-bg dark:bg-status-approved-bg-dark text-status-approved-text dark:text-status-approved-text-dark text-xs font-bold">
-            {feedback}
-          </div>
-        )}
+        <SuccessBanner message={feedback} onDismiss={() => setFeedback(null)} className="mb-3" />
         {error && (
           <div className="mb-3 p-3 rounded-[10px] bg-status-alert-bg dark:bg-status-alert-bg-dark text-status-alert-text dark:text-status-alert-text-dark text-xs font-bold">
             {error}

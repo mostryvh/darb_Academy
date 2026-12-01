@@ -1,5 +1,6 @@
 import bcrypt from 'bcrypt';
 import { getClient, query } from '../../config/db';
+import { isProtectedOwnerEmail } from '../../config/owner';
 import { AccountStatus, AuthenticatedUser, UserRole } from '../../middlewares/authenticateJWT';
 import { writeAuditLog } from '../../middlewares/auditLogger';
 import { AppError } from '../../middlewares/errorHandler';
@@ -21,8 +22,22 @@ export interface UserSummaryRow {
   age: number | null;
   status: AccountStatus;
   is_verified: boolean;
+  can_delete_users: boolean;
+  is_primary_owner?: boolean;
   created_at: Date;
   updated_at: Date;
+}
+
+function applyOwnerMetadata<
+  T extends { email: string; role: UserRole; can_delete_users: boolean }
+>(row: T): T & { is_primary_owner: boolean } {
+  const isPrimaryOwner = isProtectedOwnerEmail(row.email);
+  return {
+    ...row,
+    can_delete_users:
+      isPrimaryOwner || (row.role === 'SuperAdmin' && Boolean(row.can_delete_users)),
+    is_primary_owner: isPrimaryOwner
+  };
 }
 
 export interface StudentProfileView {
@@ -45,7 +60,7 @@ export interface UserDetailsView extends UserSummaryRow {
 
 const USER_PUBLIC_COLUMNS = `
   u.id, u.full_name, u.email, u.phone, u.role, u.gender,
-  u.age, u.status, u.is_verified, u.created_at, u.updated_at
+  u.age, u.status, u.is_verified, u.can_delete_users, u.created_at, u.updated_at
 `;
 
 async function assertSupervisorCanAccessUser(
@@ -138,7 +153,7 @@ export async function listUsers(
   );
 
   return {
-    users: usersResult.rows,
+    users: usersResult.rows.map(applyOwnerMetadata),
     pagination: {
       page: filters.page,
       limit: filters.limit,
@@ -165,7 +180,7 @@ export async function getUserById(
     throw new AppError(404, 'المستخدم غير موجود.');
   }
 
-  const user = userResult.rows[0];
+  const user = applyOwnerMetadata(userResult.rows[0]);
   const details: UserDetailsView = { ...user };
 
   if (user.role === 'Student') {
@@ -221,6 +236,18 @@ export async function createUserByAdmin(
   actor: AuthenticatedUser,
   input: CreateUserInput
 ): Promise<UserSummaryRow> {
+  if (isProtectedOwnerEmail(input.email)) {
+    throw new AppError(403, 'لا يمكن إنشاء حساب آخر ببريد المالك الرئيسي المحمي.');
+  }
+
+  if (input.role === 'SuperAdmin' && !actor.isPrimaryOwner) {
+    throw new AppError(403, 'فقط المالك الرئيسي للموقع يمكنه إنشاء أو منح صلاحيات السوبر أدمن.');
+  }
+
+  if (input.can_delete_users !== undefined && !actor.isPrimaryOwner) {
+    throw new AppError(403, 'فقط المالك الرئيسي للموقع يمكنه منح صلاحية حذف المستخدمين.');
+  }
+
   const existing = await query<{ id: string }>(
     `SELECT id FROM users WHERE LOWER(email) = LOWER($1) OR phone = $2 LIMIT 1`,
     [input.email, input.phone]
@@ -252,6 +279,8 @@ export async function createUserByAdmin(
   }
 
   const passwordHash = await bcrypt.hash(input.password, 12);
+  const canDeleteUsers =
+    actor.isPrimaryOwner && input.role === 'SuperAdmin' ? Boolean(input.can_delete_users) : false;
   const client = await getClient();
 
   try {
@@ -259,10 +288,10 @@ export async function createUserByAdmin(
 
     const inserted = await client.query<UserSummaryRow>(
       `INSERT INTO users (
-         full_name, email, phone, password_hash, role, gender, age, status, is_verified
+         full_name, email, phone, password_hash, role, gender, age, status, is_verified, can_delete_users
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'Approved', TRUE)
-       RETURNING id, full_name, email, phone, role, gender, age, status, is_verified, created_at, updated_at`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'Approved', TRUE, $8)
+       RETURNING id, full_name, email, phone, role, gender, age, status, is_verified, can_delete_users, created_at, updated_at`,
       [
         input.full_name,
         input.email,
@@ -270,11 +299,12 @@ export async function createUserByAdmin(
         passwordHash,
         input.role,
         input.gender,
-        input.age ?? null
+        input.age ?? null,
+        canDeleteUsers
       ]
     );
 
-    const createdUser = inserted.rows[0];
+    const createdUser = applyOwnerMetadata(inserted.rows[0]);
 
     if (input.role === 'Student') {
       await client.query(
@@ -300,7 +330,8 @@ export async function createUserByAdmin(
         targetId: createdUser.id,
         details: {
           role: createdUser.role,
-          email: createdUser.email
+          email: createdUser.email,
+          can_delete_users: canDeleteUsers
         }
       },
       client
@@ -332,7 +363,7 @@ export async function approveUser(
     await client.query('BEGIN');
 
     const existingResult = await client.query<UserSummaryRow>(
-      `SELECT id, full_name, email, phone, role, gender, age, status, is_verified, created_at, updated_at
+      `SELECT id, full_name, email, phone, role, gender, age, status, is_verified, can_delete_users, created_at, updated_at
        FROM users WHERE id = $1 LIMIT 1`,
       [userId]
     );
@@ -342,6 +373,9 @@ export async function approveUser(
     }
 
     const target = existingResult.rows[0];
+    if ((isProtectedOwnerEmail(target.email) || target.role === 'SuperAdmin') && !actor.isPrimaryOwner) {
+      throw new AppError(403, 'فقط المالك الرئيسي يمكنه اعتماد أو تعديل حسابات السوبر أدمن.');
+    }
 
     if (target.role === 'Student') {
       if (input.circle_system_id !== undefined) {
@@ -458,8 +492,13 @@ export async function rejectUser(
   try {
     await client.query('BEGIN');
 
-    const existing = await client.query<{ id: string; status: AccountStatus }>(
-      `SELECT id, status FROM users WHERE id = $1 LIMIT 1`,
+    const existing = await client.query<{
+      id: string;
+      email: string;
+      role: UserRole;
+      status: AccountStatus;
+    }>(
+      `SELECT id, email, role, status FROM users WHERE id = $1 LIMIT 1`,
       [userId]
     );
 
@@ -467,12 +506,20 @@ export async function rejectUser(
       throw new AppError(404, 'المستخدم غير موجود.');
     }
 
+    const target = existing.rows[0];
+    if (isProtectedOwnerEmail(target.email)) {
+      throw new AppError(403, 'حساب المالك الرئيسي محمي ولا يمكن رفضه أو تعطيله.');
+    }
+    if (target.role === 'SuperAdmin' && !actor.isPrimaryOwner) {
+      throw new AppError(403, 'فقط المالك الرئيسي يمكنه رفض أو تعطيل حسابات السوبر أدمن.');
+    }
+
     const updated = await client.query<UserSummaryRow>(
       `UPDATE users
        SET status = 'Rejected',
            updated_at = NOW()
        WHERE id = $1
-       RETURNING id, full_name, email, phone, role, gender, age, status, is_verified, created_at, updated_at`,
+       RETURNING id, full_name, email, phone, role, gender, age, status, is_verified, can_delete_users, created_at, updated_at`,
       [userId]
     );
 
@@ -483,7 +530,7 @@ export async function rejectUser(
         targetTable: 'users',
         targetId: userId,
         details: {
-          previous_status: existing.rows[0].status,
+          previous_status: target.status,
           new_status: 'Rejected',
           reason: input.reason ?? 'لم يتم تحديد سبب'
         }
@@ -492,7 +539,7 @@ export async function rejectUser(
     );
 
     await client.query('COMMIT');
-    return updated.rows[0];
+    return applyOwnerMetadata(updated.rows[0]);
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -516,8 +563,8 @@ export async function updateUser(
     await client.query('BEGIN');
 
     const existingResult = await client.query<UserSummaryRow>(
-      `SELECT id, full_name, email, phone, role, gender, age, status, is_verified, created_at, updated_at
-       FROM users WHERE id = $1 LIMIT 1`,
+      `SELECT id, full_name, email, phone, role, gender, age, status, is_verified, can_delete_users, created_at, updated_at
+       FROM users WHERE id = $1 FOR UPDATE`,
       [userId]
     );
 
@@ -526,6 +573,47 @@ export async function updateUser(
     }
 
     const current = existingResult.rows[0];
+    const targetIsPrimaryOwner = isProtectedOwnerEmail(current.email);
+
+    if (targetIsPrimaryOwner) {
+      if (!actor.isPrimaryOwner || actor.id !== current.id) {
+        throw new AppError(
+          403,
+          'حساب المالك الرئيسي محمي ولا يمكن لأي مستخدم آخر تعديله أو تغيير صلاحياته.'
+        );
+      }
+      if (input.email && !isProtectedOwnerEmail(input.email)) {
+        throw new AppError(400, 'لا يمكن تغيير البريد الإلكتروني المحمي للمالك الرئيسي.');
+      }
+      if (input.role && input.role !== 'SuperAdmin') {
+        throw new AppError(400, 'لا يمكن خفض أو تغيير دور المالك الرئيسي.');
+      }
+      if (input.status && input.status !== 'Approved') {
+        throw new AppError(400, 'لا يمكن تعطيل أو تغيير حالة اعتماد المالك الرئيسي.');
+      }
+      if (input.can_delete_users === false) {
+        throw new AppError(400, 'لا يمكن إزالة صلاحية الحذف عن المالك الرئيسي.');
+      }
+    } else if (!actor.isPrimaryOwner) {
+      if (current.role === 'SuperAdmin') {
+        throw new AppError(403, 'فقط المالك الرئيسي للموقع يمكنه تعديل حسابات السوبر أدمن.');
+      }
+      if (input.role === 'SuperAdmin') {
+        throw new AppError(
+          403,
+          'فقط المالك الرئيسي للموقع يمكنه ترقية أو منح صلاحيات السوبر أدمن.'
+        );
+      }
+      if (input.email && isProtectedOwnerEmail(input.email)) {
+        throw new AppError(403, 'لا يمكن تعيين البريد الإلكتروني للمالك الرئيسي لحساب آخر.');
+      }
+      if (input.can_delete_users !== undefined) {
+        throw new AppError(
+          403,
+          'فقط المالك الرئيسي للموقع يمكنه منح أو سحب صلاحية حذف المستخدمين.'
+        );
+      }
+    }
 
     if (input.email || input.phone) {
       const conflict = await client.query<{ id: string }>(
@@ -543,6 +631,14 @@ export async function updateUser(
     }
 
     const nextRole = input.role ?? current.role;
+    const nextCanDeleteUsers = targetIsPrimaryOwner
+      ? true
+      : nextRole !== 'SuperAdmin'
+        ? false
+        : input.can_delete_users !== undefined
+          ? Boolean(input.can_delete_users)
+          : Boolean(current.can_delete_users);
+
     const newPasswordHash = input.password
       ? await bcrypt.hash(input.password, 12)
       : null;
@@ -557,8 +653,9 @@ export async function updateUser(
            gender = COALESCE($6, gender),
            age = CASE WHEN $7::boolean THEN $8 ELSE age END,
            status = COALESCE($9, status),
+           can_delete_users = $10,
            updated_at = NOW()
-       WHERE id = $10`,
+       WHERE id = $11`,
       [
         input.full_name ?? null,
         input.email ?? null,
@@ -569,6 +666,7 @@ export async function updateUser(
         input.age !== undefined,
         input.age ?? null,
         input.status ?? null,
+        nextCanDeleteUsers,
         userId
       ]
     );
@@ -688,13 +786,26 @@ export async function deactivateUser(
   try {
     await client.query('BEGIN');
 
-    const existing = await client.query<{ id: string; status: AccountStatus }>(
-      `SELECT id, status FROM users WHERE id = $1 LIMIT 1`,
+    const existing = await client.query<{
+      id: string;
+      email: string;
+      role: UserRole;
+      status: AccountStatus;
+    }>(
+      `SELECT id, email, role, status FROM users WHERE id = $1 LIMIT 1`,
       [userId]
     );
 
     if (existing.rows.length === 0) {
       throw new AppError(404, 'المستخدم غير موجود.');
+    }
+
+    const target = existing.rows[0];
+    if (isProtectedOwnerEmail(target.email)) {
+      throw new AppError(403, 'حساب المالك الرئيسي محمي ولا يمكن تعطيله.');
+    }
+    if (target.role === 'SuperAdmin' && !actor.isPrimaryOwner) {
+      throw new AppError(403, 'فقط المالك الرئيسي يمكنه تعطيل حسابات السوبر أدمن.');
     }
 
     const updated = await client.query<UserSummaryRow>(
@@ -703,7 +814,7 @@ export async function deactivateUser(
            fcm_token = NULL,
            updated_at = NOW()
        WHERE id = $1
-       RETURNING id, full_name, email, phone, role, gender, age, status, is_verified, created_at, updated_at`,
+       RETURNING id, full_name, email, phone, role, gender, age, status, is_verified, can_delete_users, created_at, updated_at`,
       [userId]
     );
 
@@ -714,7 +825,7 @@ export async function deactivateUser(
         targetTable: 'users',
         targetId: userId,
         details: {
-          previous_status: existing.rows[0].status,
+          previous_status: target.status,
           new_status: 'Rejected',
           reason: reason ?? 'تعطيل الحساب بواسطة الإدارة'
         }
@@ -723,7 +834,7 @@ export async function deactivateUser(
     );
 
     await client.query('COMMIT');
-    return updated.rows[0];
+    return applyOwnerMetadata(updated.rows[0]);
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -825,6 +936,21 @@ export async function deleteUser(
     }
 
     const target = targetRes.rows[0];
+
+    if (isProtectedOwnerEmail(target.email)) {
+      throw new AppError(403, 'حساب المالك الرئيسي محمي ولا يمكن حذفه نهائياً.');
+    }
+
+    if (target.role === 'SuperAdmin' && !actor.isPrimaryOwner) {
+      throw new AppError(403, 'فقط المالك الرئيسي للموقع يمكنه حذف حسابات السوبر أدمن.');
+    }
+
+    if (!actor.isPrimaryOwner && !actor.canDeleteUsers) {
+      throw new AppError(
+        403,
+        'ليس لديك إذن صريح من المالك الرئيسي لحذف الطلاب أو المعلمات أو المشرفات.'
+      );
+    }
 
     if (target.role === 'SuperAdmin') {
       const countRes = await client.query<{ total: string }>(

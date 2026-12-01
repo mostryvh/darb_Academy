@@ -349,14 +349,24 @@ export async function replyComplaint(
   complaintId: number,
   input: ReplyComplaintInput
 ): Promise<ComplaintViewRow> {
-  const existing = await query<{ id: number; complainant_id: string }>(
-    `SELECT id, complainant_id FROM complaints WHERE id = $1 LIMIT 1`,
-    [complaintId]
-  );
+  const existing = await query<{
+    id: number;
+    complainant_id: string;
+    admin_reply: string | null;
+    status: ComplaintStatus;
+  }>(`SELECT id, complainant_id, admin_reply, status FROM complaints WHERE id = $1 LIMIT 1`, [
+    complaintId
+  ]);
 
   if (existing.rows.length === 0) {
     throw new AppError(404, 'الشكوى غير موجودة.');
   }
+
+  const current = existing.rows[0];
+  const isEditingExistingReply =
+    Boolean(current.admin_reply && current.admin_reply.trim().length > 0) ||
+    current.status === 'Replied' ||
+    current.status === 'Closed';
 
   await query(
     `UPDATE complaints
@@ -370,19 +380,21 @@ export async function replyComplaint(
 
   await writeAuditLog({
     actorId: actor.id,
-    action: 'COMPLAINT_REPLIED',
+    action: isEditingExistingReply ? 'COMPLAINT_REPLY_UPDATED' : 'COMPLAINT_REPLIED',
     targetTable: 'complaints',
     targetId: String(complaintId),
-    details: { status: input.status }
+    details: { status: input.status, edited_in_place: isEditingExistingReply }
   });
 
-  await dispatchNotification({
-    userId: existing.rows[0].complainant_id,
-    title: 'رد الإدارة على شكواك',
-    body: input.admin_reply.slice(0, 140),
-    type: 'Complaint_Reply',
-    referenceId: complaintId
-  });
+  if (!isEditingExistingReply) {
+    await dispatchNotification({
+      userId: current.complainant_id,
+      title: 'رد الإدارة على شكواك',
+      body: input.admin_reply.slice(0, 140),
+      type: 'Complaint_Reply',
+      referenceId: complaintId
+    });
+  }
 
   const updated = await query<ComplaintViewRow>(
     `${COMPLAINT_ADMIN_SELECT} WHERE c.id = $1 LIMIT 1`,

@@ -51,6 +51,26 @@ export async function listPendingUsers(
   }
 }
 
+export async function getSupervisorsTeachersOverview(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const data = await usersService.getSupervisorsTeachersOverview();
+
+    res.status(200).json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function getUserById(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     if (!req.user) {

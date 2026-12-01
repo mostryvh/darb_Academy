@@ -989,3 +989,71 @@ export async function deleteUser(
     client.release();
   }
 }
+
+export interface SupervisorHierarchyRow extends UserSummaryRow {
+  assigned_teacher_ids: string[];
+}
+
+export interface TeacherHierarchyRow extends UserSummaryRow {
+  assigned_supervisor_ids: string[];
+  student_count: number;
+}
+
+export async function getSupervisorsTeachersOverview(): Promise<{
+  supervisors: SupervisorHierarchyRow[];
+  teachers: TeacherHierarchyRow[];
+}> {
+  const [supervisorsRes, teachersRes, linksRes, countsRes] = await Promise.all([
+    query<UserSummaryRow>(
+      `SELECT ${USER_PUBLIC_COLUMNS}
+       FROM users u
+       WHERE u.role = 'Supervisor'
+       ORDER BY u.full_name ASC`
+    ),
+    query<UserSummaryRow>(
+      `SELECT ${USER_PUBLIC_COLUMNS}
+       FROM users u
+       WHERE u.role = 'Teacher'
+       ORDER BY u.full_name ASC`
+    ),
+    query<{ supervisor_id: string; teacher_id: string }>(
+      `SELECT supervisor_id, teacher_id FROM supervisor_teachers`
+    ),
+    query<{ teacher_id: string; student_count: number }>(
+      `SELECT teacher_id, COUNT(*)::int AS student_count
+       FROM student_profiles
+       WHERE teacher_id IS NOT NULL
+       GROUP BY teacher_id`
+    )
+  ]);
+
+  const supToTeachers = new Map<string, string[]>();
+  const teacherToSups = new Map<string, string[]>();
+
+  for (const link of linksRes.rows) {
+    const tList = supToTeachers.get(link.supervisor_id) ?? [];
+    tList.push(link.teacher_id);
+    supToTeachers.set(link.supervisor_id, tList);
+
+    const sList = teacherToSups.get(link.teacher_id) ?? [];
+    sList.push(link.supervisor_id);
+    teacherToSups.set(link.teacher_id, sList);
+  }
+
+  const teacherStudentCounts = new Map<string, number>();
+  for (const row of countsRes.rows) {
+    teacherStudentCounts.set(row.teacher_id, row.student_count);
+  }
+
+  return {
+    supervisors: supervisorsRes.rows.map((s) => ({
+      ...applyOwnerMetadata(s),
+      assigned_teacher_ids: supToTeachers.get(s.id) ?? []
+    })),
+    teachers: teachersRes.rows.map((t) => ({
+      ...applyOwnerMetadata(t),
+      assigned_supervisor_ids: teacherToSups.get(t.id) ?? [],
+      student_count: teacherStudentCounts.get(t.id) ?? 0
+    }))
+  };
+}

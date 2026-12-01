@@ -22,6 +22,13 @@ router.put(
   authorizeRoles(['SuperAdmin']),
   schedulesController.updateCircleSystem
 );
+router.delete(
+  '/circle-systems/:id',
+  authenticateJWT,
+  requireApproved,
+  authorizeRoles(['SuperAdmin']),
+  schedulesController.deleteCircleSystem
+);
 
 // Session schedules (all authenticated & approved roles)
 router.use(authenticateJWT, requireApproved);

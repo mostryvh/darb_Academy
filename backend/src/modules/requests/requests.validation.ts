@@ -37,7 +37,8 @@ export const createRequestSchema = z
 export const reviewRequestSchema = z.object({
   status: z.enum(['Approved', 'Rejected'], {
     required_error: 'قرار المراجعة مطلوب.'
-  })
+  }),
+  admin_notes: z.string().trim().max(1000).optional()
 });
 
 export type ListRequestsQuery = z.infer<typeof listRequestsQuerySchema>;

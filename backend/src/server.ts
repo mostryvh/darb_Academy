@@ -3,8 +3,11 @@ import { app } from './app';
 import { env } from './config/env';
 import { checkDatabaseConnection, closeDatabasePool, ensureSchemaUpdates } from './config/db';
 import { initFirebase } from './config/firebase';
+import { cleanupExpiredProcessedRequests } from './modules/requests/requests.service';
 
 let server: http.Server | null = null;
+let cleanupTimer: NodeJS.Timeout | null = null;
+const REQUEST_CLEANUP_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
 async function bootstrap(): Promise<void> {
   const dbHealth = await checkDatabaseConnection();
@@ -14,6 +17,17 @@ async function bootstrap(): Promise<void> {
   }
 
   await ensureSchemaUpdates();
+  const prunedCount = await cleanupExpiredProcessedRequests();
+  if (prunedCount > 0) {
+    console.info(`🧹 Cleaned up ${prunedCount} processed teacher request(s) older than 30 days.`);
+  }
+  cleanupTimer = setInterval(() => {
+    void cleanupExpiredProcessedRequests().catch((err: unknown) => {
+      console.error('⚠️ Non-fatal request cleanup error:', err);
+    });
+  }, REQUEST_CLEANUP_INTERVAL_MS);
+  cleanupTimer.unref();
+
   console.info(`✅ PostgreSQL connected (${dbHealth.latencyMs}ms).`);
   initFirebase();
 
@@ -24,6 +38,10 @@ async function bootstrap(): Promise<void> {
 
 async function shutdown(signal: string): Promise<void> {
   console.info(`\n⏳ Received ${signal}. Shutting down gracefully...`);
+  if (cleanupTimer) {
+    clearInterval(cleanupTimer);
+    cleanupTimer = null;
+  }
   if (server) {
     await new Promise<void>((resolve) => {
       server?.close(() => resolve());

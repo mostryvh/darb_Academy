@@ -128,6 +128,7 @@ CREATE TABLE requests (
     reason TEXT,
     status request_status NOT NULL DEFAULT 'Pending',
     reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    admin_notes TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     reviewed_at TIMESTAMPTZ
 );

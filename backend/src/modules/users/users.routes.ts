@@ -10,6 +10,11 @@ router.use(authenticateJWT, requireApproved);
 
 router.get('/', authorizeRoles(['SuperAdmin', 'Supervisor']), usersController.listUsers);
 router.get('/pending', authorizeRoles(['SuperAdmin']), usersController.listPendingUsers);
+router.get(
+  '/supervisors-overview',
+  authorizeRoles(['SuperAdmin']),
+  usersController.getSupervisorsTeachersOverview
+);
 router.get('/:userId', authorizeRoles(['SuperAdmin', 'Supervisor']), usersController.getUserById);
 
 router.post('/', authorizeRoles(['SuperAdmin']), usersController.createUser);

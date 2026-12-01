@@ -32,9 +32,12 @@ export interface RequestViewRow {
   status: RequestStatus;
   reviewed_by: string | null;
   reviewer_name: string | null;
+  admin_notes: string | null;
   created_at: Date;
   reviewed_at: Date | null;
 }
+
+const REQUEST_RETENTION_DAYS = 30;
 
 const REQUEST_SELECT = `
   SELECT r.id,
@@ -55,6 +58,7 @@ const REQUEST_SELECT = `
          r.status,
          r.reviewed_by,
          rev.full_name AS reviewer_name,
+         r.admin_notes,
          r.created_at,
          r.reviewed_at
   FROM requests r
@@ -65,6 +69,17 @@ const REQUEST_SELECT = `
   LEFT JOIN circle_systems req_cs ON req_cs.id = r.requested_circle_system_id
   LEFT JOIN users rev ON rev.id = r.reviewed_by
 `;
+
+export async function cleanupExpiredProcessedRequests(): Promise<number> {
+  const result = await query<{ id: number }>(
+    `DELETE FROM requests
+     WHERE status IN ('Approved', 'Rejected')
+       AND COALESCE(reviewed_at, created_at) < NOW() - ($1::int * INTERVAL '1 day')
+     RETURNING id`,
+    [REQUEST_RETENTION_DAYS]
+  );
+  return result.rowCount ?? result.rows.length;
+}
 
 export async function listStudentsDirectory(actor: AuthenticatedUser): Promise<
   Array<{
@@ -115,6 +130,8 @@ export async function listRequests(
   actor: AuthenticatedUser,
   filters: ListRequestsQuery
 ): Promise<RequestViewRow[]> {
+  await cleanupExpiredProcessedRequests();
+
   const conditions: string[] = [];
   const params: unknown[] = [];
 
@@ -386,9 +403,10 @@ export async function reviewRequest(
       `UPDATE requests
        SET status = $1,
            reviewed_by = $2,
+           admin_notes = COALESCE($3, admin_notes),
            reviewed_at = NOW()
-       WHERE id = $3`,
-      [input.status, actor.id, requestId]
+       WHERE id = $4`,
+      [input.status, actor.id, input.admin_notes ?? null, requestId]
     );
 
     await writeAuditLog(
@@ -402,7 +420,8 @@ export async function reviewRequest(
           teacher_id: reqRow.teacher_id,
           student_id: reqRow.student_id,
           requested_circle_system_id: reqRow.requested_circle_system_id,
-          decision: input.status
+          decision: input.status,
+          ...(input.admin_notes ? { admin_notes: input.admin_notes } : {})
         }
       },
       client
@@ -448,4 +467,31 @@ export async function reviewRequest(
   );
 
   return fullRow.rows[0];
+}
+
+export async function deleteRequest(actor: AuthenticatedUser, requestId: number): Promise<void> {
+  const deleted = await query<{
+    id: number;
+    teacher_id: string;
+    student_id: string;
+    request_type: RequestType;
+    status: RequestStatus;
+  }>(
+    `DELETE FROM requests
+     WHERE id = $1
+     RETURNING id, teacher_id, student_id, request_type, status`,
+    [requestId]
+  );
+
+  if (deleted.rows.length === 0) {
+    throw new AppError(404, 'الطلب غير موجود.');
+  }
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'TEACHER_REQUEST_DELETED',
+    targetTable: 'requests',
+    targetId: String(requestId),
+    details: deleted.rows[0]
+  });
 }

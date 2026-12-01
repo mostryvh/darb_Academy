@@ -138,7 +138,8 @@ export async function ensureSchemaUpdates(): Promise<void> {
 
   await pool.query(`
     ALTER TABLE requests
-      ADD COLUMN IF NOT EXISTS requested_circle_system_id INT REFERENCES circle_systems(id) ON DELETE SET NULL;
+      ADD COLUMN IF NOT EXISTS requested_circle_system_id INT REFERENCES circle_systems(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS admin_notes TEXT;
   `);
 
   await pool.query(`

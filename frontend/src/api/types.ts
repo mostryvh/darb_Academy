@@ -51,6 +51,20 @@ export interface UserDetails extends UserSummary {
   assigned_supervisors?: Array<{ id: string; full_name: string; email: string }>;
 }
 
+export interface SupervisorHierarchyItem extends UserSummary {
+  assigned_teacher_ids: string[];
+}
+
+export interface TeacherHierarchyItem extends UserSummary {
+  assigned_supervisor_ids: string[];
+  student_count: number;
+}
+
+export interface SupervisorsTeachersOverviewResponse {
+  supervisors: SupervisorHierarchyItem[];
+  teachers: TeacherHierarchyItem[];
+}
+
 export interface CircleSystem {
   id: number;
   name: string;
@@ -234,6 +248,7 @@ export interface TeacherRequestItem {
   status: RequestStatus;
   reviewed_by: string | null;
   reviewer_name: string | null;
+  admin_notes?: string | null;
   created_at: string;
   reviewed_at: string | null;
 }

@@ -92,3 +92,24 @@ export async function reviewRequest(
     next(error);
   }
 }
+
+export async function deleteRequest(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const { requestId } = requestIdParamSchema.parse(req.params);
+    await requestsService.deleteRequest(req.user, requestId);
+
+    res.status(200).json({
+      success: true,
+      message: 'تم حذف الطلب بنجاح.'
+    });
+  } catch (error) {
+    next(error);
+  }
+}

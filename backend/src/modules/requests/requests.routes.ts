@@ -24,5 +24,10 @@ router.patch(
   authorizeRoles(['SuperAdmin']),
   requestsController.reviewRequest
 );
+router.delete(
+  '/:requestId',
+  authorizeRoles(['SuperAdmin']),
+  requestsController.deleteRequest
+);
 
 export default router;

@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Calendar, CalendarPlus, CheckCheck, Edit3, Plus } from 'lucide-react';
+import { Calendar, CalendarPlus, CheckCheck, Edit3, Plus, Trash2 } from 'lucide-react';
 import { extractApiErrorMessage } from '../../api/client';
 import { schedulesApi, studentsApi, usersApi } from '../../api/endpoints';
 import {
@@ -54,6 +54,8 @@ export function AdminSchedulesTab({
   const [sysMode, setSysMode] = useState<SessionMode>('Individual');
   const [sysCount, setSysCount] = useState(8);
   const [sysDesc, setSysDesc] = useState('');
+  const [deletingSystem, setDeletingSystem] = useState<CircleSystem | null>(null);
+  const [deletingSystemLoading, setDeletingSystemLoading] = useState(false);
 
   // Create Schedule (Single vs Batch & Single vs Multi Students)
   const [newSchOpen, setNewSchOpen] = useState(false);
@@ -154,6 +156,23 @@ export function AdminSchedulesTab({
       onCircleSystemsChanged();
     } catch (err) {
       setError(extractApiErrorMessage(err));
+    }
+  };
+
+  const handleConfirmDeleteSystem = async () => {
+    if (!deletingSystem) return;
+    setDeletingSystemLoading(true);
+    setError(null);
+    try {
+      await schedulesApi.deleteCircleSystem(deletingSystem.id);
+      setFeedback(`تم حذف نظام الحلقة "${deletingSystem.name}" بنجاح.`);
+      setDeletingSystem(null);
+      onCircleSystemsChanged();
+    } catch (err) {
+      setDeletingSystem(null);
+      setError(extractApiErrorMessage(err));
+    } finally {
+      setDeletingSystemLoading(false);
     }
   };
 
@@ -283,7 +302,7 @@ export function AdminSchedulesTab({
                 )}
               </div>
 
-              <div className="flex items-center justify-between pt-1 border-t border-light-border dark:border-dark-border">
+              <div className="flex items-center justify-between pt-1 border-t border-light-border dark:border-dark-border gap-2">
                 <button
                   type="button"
                   onClick={() => void handleToggleSystem(cs)}
@@ -291,14 +310,24 @@ export function AdminSchedulesTab({
                 >
                   {cs.is_active ? 'إيقاف' : 'تفعيل'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => openEditSystemModal(cs)}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-light-secondary dark:text-dark-secondary hover:text-brand-emerald dark:hover:text-brand-gold"
-                >
-                  <Edit3 className="w-3 h-3" />
-                  <span>تعديل</span>
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openEditSystemModal(cs)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-light-secondary dark:text-dark-secondary hover:text-brand-emerald dark:hover:text-brand-gold"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>تعديل</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeletingSystem(cs)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-status-alert-text dark:text-status-alert-text-dark hover:underline"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>حذف</span>
+                  </button>
+                </div>
               </div>
             </div>
           ))}
@@ -848,6 +877,40 @@ export function AdminSchedulesTab({
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(deletingSystem)}
+        onClose={() => setDeletingSystem(null)}
+        title="تأكيد حذف نظام الحلقة"
+      >
+        {deletingSystem && (
+          <div className="space-y-4">
+            <p className="text-sm text-light-text dark:text-dark-text">
+              هل أنت متأكد من حذف نظام الحلقة <strong>{deletingSystem.name}</strong>؟
+            </p>
+            <p className="text-xs text-light-secondary dark:text-dark-secondary">
+              ملاحظة: سيتم منع الحذف تلقائياً إذا كان هناك طلاب أو جداول أو طلبات معلقة مرتبطة بهذا النظام حفاظاً على سلامة البيانات.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingSystem(null)}
+                className="px-4 py-2 rounded-[10px] border border-light-border dark:border-dark-border text-xs font-bold"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={deletingSystemLoading}
+                onClick={() => void handleConfirmDeleteSystem()}
+                className="px-4 py-2 rounded-[10px] bg-status-alert-text text-white text-xs font-bold disabled:opacity-60"
+              >
+                {deletingSystemLoading ? 'جارٍ الحذف...' : 'تأكيد الحذف'}
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

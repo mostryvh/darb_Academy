@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Megaphone,
   MessageSquareWarning,
+  UserCog,
   Users
 } from 'lucide-react';
 import {
@@ -24,11 +25,13 @@ import { AdminComplaintsTab } from './AdminComplaintsTab';
 import { AdminReportsTab } from './AdminReportsTab';
 import { AdminRequestsTab } from './AdminRequestsTab';
 import { AdminSchedulesTab } from './AdminSchedulesTab';
+import { AdminSupervisorsTeachersTab } from './AdminSupervisorsTeachersTab';
 import { AdminUsersTab } from './AdminUsersTab';
 
 type AdminTab =
   | 'overview'
   | 'users'
+  | 'supervisors_teachers'
   | 'schedules'
   | 'requests'
   | 'complaints'
@@ -39,6 +42,7 @@ type AdminTab =
 const VALID_ADMIN_TABS = new Set<AdminTab>([
   'overview',
   'users',
+  'supervisors_teachers',
   'schedules',
   'requests',
   'complaints',
@@ -110,6 +114,11 @@ export function AdminDashboard() {
       icon: <LayoutDashboard className="w-4 h-4" />
     },
     { id: 'users', label: 'المستخدمون والطلاب', icon: <Users className="w-4 h-4" /> },
+    {
+      id: 'supervisors_teachers',
+      label: 'إدارة المشرفات والمعلمات',
+      icon: <UserCog className="w-4 h-4" />
+    },
     { id: 'schedules', label: 'الحلقات والجداول', icon: <Calendar className="w-4 h-4" /> },
     {
       id: 'requests',
@@ -202,6 +211,9 @@ export function AdminDashboard() {
             circleSystems={circleSystems}
             onDataChanged={() => void loadSummary()}
           />
+        )}
+        {activeTab === 'supervisors_teachers' && (
+          <AdminSupervisorsTeachersTab onDataChanged={() => void loadSummary()} />
         )}
         {activeTab === 'schedules' && (
           <AdminSchedulesTab

@@ -221,6 +221,73 @@ export async function updateCircleSystem(
   return updated;
 }
 
+export async function deleteCircleSystem(actor: AuthenticatedUser, id: number): Promise<void> {
+  const existing = await query<{
+    id: number;
+    name: string;
+    session_mode: SessionMode;
+    sessions_per_month: number;
+  }>(
+    `SELECT id, name, session_mode, sessions_per_month
+     FROM circle_systems
+     WHERE id = $1
+     LIMIT 1`,
+    [id]
+  );
+
+  if (existing.rows.length === 0) {
+    throw new AppError(404, 'نظام الحلقة غير موجود.');
+  }
+
+  const system = existing.rows[0];
+
+  const depsRes = await query<{
+    student_count: number;
+    schedule_count: number;
+    pending_request_count: number;
+  }>(
+    `SELECT
+       (SELECT COUNT(*)::int FROM student_profiles WHERE circle_system_id = $1) AS student_count,
+       (SELECT COUNT(*)::int
+        FROM schedules s
+        INNER JOIN student_profiles sp ON sp.user_id = s.student_id
+        WHERE sp.circle_system_id = $1) AS schedule_count,
+       (SELECT COUNT(*)::int
+        FROM requests
+        WHERE requested_circle_system_id = $1 AND status = 'Pending') AS pending_request_count`,
+    [id]
+  );
+
+  const deps = depsRes.rows[0];
+  if ((deps?.student_count ?? 0) > 0 || (deps?.schedule_count ?? 0) > 0) {
+    throw new AppError(
+      409,
+      `لا يمكن حذف نظام الحلقة "${system.name}" لوجود ${deps.student_count} طالب/طلاب وجداول مرتبطة به؛ يمكنك إيقاف تفعيله أو نقل الطلاب لنظام آخر أولاً.`
+    );
+  }
+
+  if ((deps?.pending_request_count ?? 0) > 0) {
+    throw new AppError(
+      409,
+      `لا يمكن حذف نظام الحلقة "${system.name}" لوجود طلبات معلمات معلقة مرتبطة به حالياً.`
+    );
+  }
+
+  await query(`DELETE FROM circle_systems WHERE id = $1`, [id]);
+
+  await writeAuditLog({
+    actorId: actor.id,
+    action: 'CIRCLE_SYSTEM_DELETED',
+    targetTable: 'circle_systems',
+    targetId: String(id),
+    details: {
+      name: system.name,
+      session_mode: system.session_mode,
+      sessions_per_month: system.sessions_per_month
+    }
+  });
+}
+
 export async function listSchedules(
   actor: AuthenticatedUser,
   filters: ListSchedulesQuery

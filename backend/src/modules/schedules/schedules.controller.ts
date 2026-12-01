@@ -77,6 +77,27 @@ export async function updateCircleSystem(
   }
 }
 
+export async function deleteCircleSystem(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const { id } = circleSystemIdParamSchema.parse(req.params);
+    await schedulesService.deleteCircleSystem(req.user, id);
+
+    res.status(200).json({
+      success: true,
+      message: 'تم حذف نظام الحلقة بنجاح.'
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function listSchedules(
   req: Request,
   res: Response,

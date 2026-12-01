@@ -25,6 +25,7 @@ import {
   StudentDashboardSummary,
   StudentDirectoryEntry,
   StudentRecord,
+  SupervisorsTeachersOverviewResponse,
   TeacherAttendanceLog,
   TeacherAttendanceStatus,
   TeacherRequestItem,
@@ -102,6 +103,13 @@ export const usersApi = {
 
   getById: async (userId: string) => {
     const res = await apiClient.get<ApiResponse<{ user: UserDetails }>>(`/users/${userId}`);
+    return res.data;
+  },
+
+  getSupervisorsOverview: async () => {
+    const res = await apiClient.get<ApiResponse<SupervisorsTeachersOverviewResponse>>(
+      '/users/supervisors-overview'
+    );
     return res.data;
   },
 
@@ -231,6 +239,13 @@ export const schedulesApi = {
     const res = await apiClient.put<ApiResponse<{ circle_system: CircleSystem }>>(
       `/schedules/circle-systems/${id}`,
       payload
+    );
+    return res.data;
+  },
+
+  deleteCircleSystem: async (id: number) => {
+    const res = await apiClient.delete<ApiResponse<unknown>>(
+      `/schedules/circle-systems/${id}`
     );
     return res.data;
   },
@@ -500,11 +515,16 @@ export const requestsApi = {
     return res.data;
   },
 
-  review: async (requestId: number, status: 'Approved' | 'Rejected') => {
+  review: async (requestId: number, status: 'Approved' | 'Rejected', admin_notes?: string) => {
     const res = await apiClient.patch<ApiResponse<{ request: TeacherRequestItem }>>(
       `/requests/${requestId}`,
-      { status }
+      { status, ...(admin_notes?.trim() ? { admin_notes: admin_notes.trim() } : {}) }
     );
+    return res.data;
+  },
+
+  remove: async (requestId: number) => {
+    const res = await apiClient.delete<ApiResponse<unknown>>(`/requests/${requestId}`);
     return res.data;
   }
 };

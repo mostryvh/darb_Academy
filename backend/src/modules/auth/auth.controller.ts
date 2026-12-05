@@ -4,10 +4,12 @@ import { getLoginRateLimitKey, loginFailedRateLimiter } from '../../middlewares/
 import * as authService from './auth.service';
 import {
   fcmTokenSchema,
-  loginSchema,
-  registerSchema,
-  resendOtpSchema,
-  verifyOtpSchema
+  forgotPasswordSchema,
+    loginSchema,
+    registerSchema,
+    resendOtpSchema,
+    resetPasswordSchema,
+    verifyOtpSchema
 } from './auth.validation';
 
 export async function register(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -101,6 +103,45 @@ export async function getMe(req: Request, res: Response, next: NextFunction): Pr
     res.status(200).json({
       success: true,
       data: { user }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+
+export async function forgotPassword(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const validated = forgotPasswordSchema.parse(req.body);
+    await authService.forgotPassword(validated);
+
+    res.status(200).json({
+      success: true,
+      message:
+      'إذا كان البريد الإلكتروني مسجلاً لدينا، فقد تم إرسال رمز التحقق لإعادة تعيين كلمة المرور.'
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function resetPassword(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const validated = resetPasswordSchema.parse(req.body);
+    await authService.resetPassword(validated);
+
+    res.status(200).json({
+      success: true,
+      message: 'تم إعادة تعيين كلمة المرور بنجاح. يمكنك الآن تسجيل الدخول.'
     });
   } catch (error) {
     next(error);

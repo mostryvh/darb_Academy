@@ -126,13 +126,23 @@ export function LoginPage() {
               </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-sm font-bold transition-colors duration-150 disabled:opacity-60"
+            <div className="flex justify-end mt-1.5">
+            <Link
+            to="/forgot-password"
+            state={{ email: identifier.includes('@') ? identifier.trim() : '' }}
+            className="text-xs font-bold text-brand-emerald dark:text-brand-gold hover:underline"
             >
-              <LogIn className="w-4 h-4" />
-              <span>{loading ? 'جارٍ تسجيل الدخول...' : 'دخول'}</span>
+            نسيت كلمة المرور؟
+            </Link>
+            </div>
+
+            <button
+            type="submit"
+            disabled={loading}
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-[10px] bg-brand-emerald hover:bg-brand-emerald-hover text-white text-sm font-bold transition-colors duration-150 disabled:opacity-60"
+            >
+            <LogIn className="w-4 h-4" />
+            <span>{loading ? 'جارٍ تسجيل الدخول...' : 'دخول'}</span>
             </button>
           </form>
 

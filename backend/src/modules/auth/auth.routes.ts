@@ -17,6 +17,18 @@ const router = Router();
 router.post('/register', registerRateLimiter, authController.register);
 router.post('/verify-otp', otpVerifyIpRateLimiter, otpVerifyRateLimiter, authController.verifyOtp);
 router.post('/resend-otp', otpResendIpRateLimiter, otpResendRateLimiter, authController.resendOtp);
+router.post(
+  '/forgot-password',
+  otpResendIpRateLimiter,
+  otpResendRateLimiter,
+  authController.forgotPassword
+);
+router.post(
+  '/reset-password',
+  otpVerifyIpRateLimiter,
+  otpVerifyRateLimiter,
+  authController.resetPassword
+);
 router.post('/login', loginIpFailedRateLimiter, loginFailedRateLimiter, authController.login);
 
 router.post('/fcm-token', authenticateJWT, requireApproved, authController.updateFcmToken);

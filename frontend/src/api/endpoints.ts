@@ -60,6 +60,21 @@ export const authApi = {
     return res.data;
   },
 
+
+  forgotPassword: async (payload: { email: string }) => {
+    const res = await apiClient.post<ApiResponse<unknown>>('/auth/forgot-password', payload);
+    return res.data;
+  },
+
+  resetPassword: async (payload: {
+    email: string;
+    otp_code: string;
+    new_password: string;
+  }) => {
+    const res = await apiClient.post<ApiResponse<unknown>>('/auth/reset-password', payload);
+    return res.data;
+  },
+
   login: async (payload: { identifier: string; password: string }) => {
     const res = await apiClient.post<ApiResponse<{ token: string; user: UserSummary }>>(
       '/auth/login',

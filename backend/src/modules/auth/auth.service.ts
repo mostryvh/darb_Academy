@@ -8,9 +8,11 @@ import { sendOtpEmail } from '../../config/mailer';
 import { AccountStatus, UserRole } from '../../middlewares/authenticateJWT';
 import { AppError } from '../../middlewares/errorHandler';
 import {
+  ForgotPasswordInput,
   LoginInput,
   RegisterInput,
   ResendOtpInput,
+  ResetPasswordInput,
   VerifyOtpInput
 } from './auth.validation';
 
@@ -345,4 +347,92 @@ export async function getMe(
     ...user,
     student_profile: profileResult.rows[0] ?? null
   };
+}
+
+
+export async function forgotPassword(input: ForgotPasswordInput): Promise<void> {
+  const result = await query<Pick<UserAuthRow, 'id' | 'full_name' | 'email'>>(
+    `SELECT id, full_name, email
+    FROM users
+    WHERE LOWER(email) = LOWER($1)
+    LIMIT 1`,
+    [input.email]
+  );
+
+  if (result.rows.length === 0) {
+    return;
+  }
+
+  const user = result.rows[0];
+  const otpCode = generateSixDigitOtp();
+  const otpExpiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
+
+  await query(
+    `UPDATE users
+    SET otp_code = $1,
+    otp_expires_at = $2,
+    otp_attempts = 0,
+    updated_at = NOW()
+    WHERE id = $3`,
+    [otpCode, otpExpiresAt, user.id]
+  );
+
+  await sendOtpEmail(user.email, user.full_name, otpCode);
+}
+
+export async function resetPassword(input: ResetPasswordInput): Promise<void> {
+  const result = await query<
+  Pick<UserAuthRow, 'id' | 'otp_code' | 'otp_expires_at' | 'otp_attempts'>
+  >(
+    `SELECT id, otp_code, otp_expires_at, otp_attempts
+    FROM users
+    WHERE LOWER(email) = LOWER($1)
+    LIMIT 1`,
+    [input.email]
+  );
+
+  if (result.rows.length === 0) {
+    throw new AppError(400, 'رمز التحقق غير صحيح أو منتهي الصلاحية.');
+  }
+
+  const user = result.rows[0];
+
+  if (user.otp_attempts >= MAX_OTP_ATTEMPTS) {
+    throw new AppError(
+      429,
+      'تم تجاوز الحد الأقصى لمحاولات التحقق (5 محاولات). يرجى طلب رمز جديد.'
+    );
+  }
+
+  if (
+    !user.otp_code ||
+    !user.otp_expires_at ||
+    user.otp_expires_at.getTime() <= Date.now()
+  ) {
+    throw new AppError(
+      400,
+      'انتهت صلاحية رمز التحقق (15 دقيقة). يرجى طلب رمز جديد.'
+    );
+  }
+
+  if (!safeCompareOtp(input.otp_code, user.otp_code)) {
+    await query(
+      `UPDATE users SET otp_attempts = otp_attempts + 1, updated_at = NOW() WHERE id = $1`,
+                [user.id]
+    );
+    throw new AppError(400, 'رمز التحقق غير صحيح.');
+  }
+
+  const passwordHash = await bcrypt.hash(input.new_password, BCRYPT_ROUNDS);
+
+  await query(
+    `UPDATE users
+    SET password_hash = $1,
+    otp_code = NULL,
+    otp_expires_at = NULL,
+    otp_attempts = 0,
+    updated_at = NOW()
+    WHERE id = $2`,
+    [passwordHash, user.id]
+  );
 }

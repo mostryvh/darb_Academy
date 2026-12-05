@@ -122,3 +122,36 @@ export type VerifyOtpInput = z.infer<typeof verifyOtpSchema>;
 export type ResendOtpInput = z.infer<typeof resendOtpSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type FcmTokenInput = z.infer<typeof fcmTokenSchema>;
+
+
+
+
+
+
+
+export const forgotPasswordSchema = z.object({
+  email: z
+  .string({ required_error: 'البريد الإلكتروني مطلوب.' })
+  .trim()
+  .toLowerCase()
+  .email('صيغة البريد الإلكتروني غير صحيحة.')
+});
+
+export const resetPasswordSchema = z.object({
+  email: z
+  .string({ required_error: 'البريد الإلكتروني مطلوب.' })
+  .trim()
+  .toLowerCase()
+  .email('صيغة البريد الإلكتروني غير صحيحة.'),
+                                            otp_code: z
+                                            .string({ required_error: 'رمز التحقق مطلوب.' })
+                                            .trim()
+                                            .regex(/^\d{6}$/, 'رمز التحقق يجب أن يتكون من 6 أرقام.'),
+                                            new_password: z
+                                            .string({ required_error: 'كلمة المرور الجديدة مطلوبة.' })
+                                            .min(8, 'كلمة المرور يجب أن تكون 8 أحرف على الأقل.')
+                                            .max(100, 'كلمة المرور طويلة جداً.')
+});
+
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

@@ -6,6 +6,7 @@ import cors from 'cors';
 import { isOriginAllowed, isProduction } from './config/env';
 import { checkDatabaseConnection } from './config/db';
 import {
+  apiRateLimiter,
   jsonBodyParser,
   urlEncodedBodyParser
 } from './middlewares/rateLimiter';
@@ -84,6 +85,7 @@ app.get('/api/v1/health', async (_req: Request, res: Response) => {
   });
 });
 
+app.use('/api/v1', apiRateLimiter);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/users', usersRoutes);
 app.use('/api/v1/schedules', schedulesRoutes);

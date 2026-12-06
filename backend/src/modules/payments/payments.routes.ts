@@ -12,23 +12,27 @@ import * as paymentsController from './payments.controller';
 const paymentsUploadDir = path.resolve(process.cwd(), 'uploads/payments');
 fs.mkdirSync(paymentsUploadDir, { recursive: true });
 
-const ALLOWED_RECEIPT_MIMES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'application/pdf'
-]);
+const MIME_TO_EXT: Record<string, string[]> = {
+  'image/jpeg': ['.jpg', '.jpeg'],
+'image/png': ['.png'],
+'image/webp': ['.webp'],
+'image/gif': ['.gif'],
+'application/pdf': ['.pdf']
+};
+
+const ALLOWED_RECEIPT_MIMES = new Set(Object.keys(MIME_TO_EXT));
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, paymentsUploadDir);
-  },
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase().slice(0, 10);
-    const uniqueName = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`;
-    cb(null, uniqueName);
-  }
+destination: (_req, _file, cb) => {
+cb(null, paymentsUploadDir);
+},
+filename: (_req, file, cb) => {
+const allowedExts = MIME_TO_EXT[file.mimetype] ?? [];
+const rawExt = path.extname(file.originalname).toLowerCase();
+const safeExt = allowedExts.includes(rawExt) ? rawExt : (allowedExts[0] ?? '');
+const uniqueName = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${safeExt}`;
+cb(null, uniqueName);
+}
 });
 
 const uploadReceipt = multer({
@@ -53,6 +57,12 @@ const uploadReceipt = multer({
 const router = Router();
 
 router.use(authenticateJWT, requireApproved);
+
+router.get(
+  '/:id/receipt',
+  authorizeRoles(['SuperAdmin', 'Supervisor', 'Student']),
+  paymentsController.downloadReceipt
+);
 
 router.get(
   '/',

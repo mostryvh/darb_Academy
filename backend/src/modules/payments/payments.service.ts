@@ -295,6 +295,71 @@ export async function listPaymentsOverview(
   };
 }
 
+
+export async function getAuthorizedReceiptFile(
+  actor: AuthenticatedUser,
+  paymentId: number
+): Promise<{ filePath: string; mimeType: string; fileName: string }> {
+  const res = await query<{
+    id: number;
+    student_id: string;
+    receipt_url: string;
+    receipt_name: string;
+    receipt_mime: string | null;
+  }>(
+    `SELECT p.id, p.student_id, p.receipt_url, p.receipt_name, p.receipt_mime
+     FROM payments p
+     WHERE p.id = $1
+     LIMIT 1`,
+    [paymentId]
+  );
+
+  if (res.rows.length === 0) {
+    throw new AppError(404, 'إيصال الدفع غير موجود.');
+}
+
+const row = res.rows[0];
+let isAllowed = false;
+
+if (actor.role === 'SuperAdmin') {
+isAllowed = true;
+} else if (actor.role === 'Student') {
+isAllowed = row.student_id === actor.id;
+} else if (actor.role === 'Supervisor') {
+const supCheck = await query<{ allowed: boolean }>(
+`SELECT EXISTS (
+SELECT 1
+FROM student_profiles sp
+INNER JOIN supervisor_teachers st ON st.teacher_id = sp.teacher_id
+WHERE sp.user_id = $1 AND st.supervisor_id = $2
+) AS allowed`,
+[row.student_id, actor.id]
+);
+isAllowed = Boolean(supCheck.rows[0]?.allowed);
+}
+
+if (!isAllowed) {
+throw new AppError(403, 'غير مصرح لك بالاطلاع على إيصال الدفع هذا.');
+}
+
+const baseName = path.basename(row.receipt_url || '');
+if (!baseName) {
+throw new AppError(404, 'ملف الإيصال غير متوفر.');
+}
+
+const paymentsRoot = path.resolve(process.cwd(), 'uploads/payments');
+const resolvedPath = path.resolve(paymentsRoot, baseName);
+if (!resolvedPath.startsWith(paymentsRoot + path.sep) || !fs.existsSync(resolvedPath)) {
+throw new AppError(404, 'ملف الإيصال غير موجود على الخادم.');
+}
+
+return {
+filePath: resolvedPath,
+mimeType: row.receipt_mime || 'application/octet-stream',
+fileName: row.receipt_name || baseName
+};
+}
+
 async function getPaymentViewById(paymentId: number): Promise<PaymentViewRow> {
   const res = await query<PaymentViewRow>(
     `${PAYMENT_SELECT} WHERE p.id = $1 LIMIT 1`,

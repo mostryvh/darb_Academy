@@ -172,3 +172,22 @@ export async function remindAllPayments(
     next(error);
   }
 }
+
+export async function downloadReceipt(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'يرجى تسجيل الدخول للمتابعة.');
+    }
+    const { id } = paymentIdParamSchema.parse(req.params);
+    const file = await paymentsService.getAuthorizedReceiptFile(req.user, id);
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(file.filePath);
+  } catch (error) {
+    next(error);
+  }
+}

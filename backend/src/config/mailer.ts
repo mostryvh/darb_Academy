@@ -40,6 +40,7 @@ export async function sendEmail(
   }
 
   if (!response.ok || parsed?.ok === false) {
+    console.error('Apps Script response:', response.status, rawText.slice(0, 300));
     throw new Error(parsed?.error || `Apps Script mail failed (${response.status})`);
   }
 
